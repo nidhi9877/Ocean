@@ -1,0 +1,1498 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MarineStockHub | FIND | CONNECT | SOURCE | AT SEA. WORLDWIDE.</title>
+  
+  <!-- Google Fonts: Plus Jakarta Sans & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Tailwind Configuration -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            display: ['Plus Jakarta Sans', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            ocean: {
+              950: '#040D1A',
+              900: '#061428',
+              800: '#0B2242',
+              700: '#103463',
+              600: '#0284C7',
+              500: '#0EA5E9',
+              100: '#E0F2FE',
+            },
+            amber: {
+              600: '#EA580C',
+              500: '#F97316',
+              400: '#F59E0B',
+              100: '#FFEDD5',
+            },
+            pearl: '#F8FAFC',
+          },
+          boxShadow: {
+            'luxury': '0 20px 45px -15px rgba(6, 20, 40, 0.08)',
+            'luxury-dark': '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
+            'glow-orange': '0 10px 25px -5px rgba(249, 115, 22, 0.35)',
+            'glow-cyan': '0 10px 25px -5px rgba(2, 132, 199, 0.3)',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Custom subtle maritime grid and glass utilities */
+    .maritime-grid {
+      background-image: 
+        linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    .maritime-grid-light {
+      background-image: 
+        linear-gradient(to right, rgba(6, 20, 40, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(6, 20, 40, 0.035) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    .radar-ring {
+      animation: pulseRing 4s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.5; }
+      50% { transform: scale(1.03); opacity: 0.2; }
+      100% { transform: scale(0.95); opacity: 0.5; }
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: #061428; }
+    ::-webkit-scrollbar-thumb { background: #1E3A5F; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #0284C7; }
+  </style>
+</head>
+<body class="bg-pearl text-ocean-900 font-sans antialiased selection:bg-amber-500 selection:text-white">
+
+  <!-- Toast Notification Banner (Replaces alert()) -->
+  <div id="toast" class="fixed bottom-6 right-6 z-50 transform translate-y-24 opacity-0 transition-all duration-300 pointer-events-none">
+    <div class="bg-ocean-900 text-white px-5 py-3.5 rounded-xl shadow-luxury-dark border border-white/15 flex items-center gap-3 text-sm font-medium">
+      <span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span>
+      <span id="toast-message">Copied to clipboard</span>
+    </div>
+  </div>
+
+  <!-- Sticky Top Navigation Bar -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
+      
+      <!-- Exact MarineStockHub Vector Logo (Faithfully Preserved) -->
+      <a href="#top" class="flex items-center focus:outline-none group" aria-label="MarineStockHub Home">
+        <svg class="h-12 sm:h-14 w-auto" viewBox="0 0 460 112" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="hubGradNav" x1="275" y1="52" x2="405" y2="92" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#F59E0B"/>
+              <stop offset="55%" stop-color="#F97316"/>
+              <stop offset="100%" stop-color="#EA580C"/>
+            </linearGradient>
+            <linearGradient id="waveBlueNav" x1="55" y1="55" x2="345" y2="45" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#062856"/>
+              <stop offset="50%" stop-color="#0284C7"/>
+              <stop offset="100%" stop-color="#0EA5E9"/>
+            </linearGradient>
+            <linearGradient id="arrowOrangeNav" x1="215" y1="54" x2="365" y2="26" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#F59E0B"/>
+              <stop offset="100%" stop-color="#F97316"/>
+            </linearGradient>
+          </defs>
+          
+          <!-- Container Ship Silhouette on Wave -->
+          <g transform="translate(166, 17)">
+            <!-- Ship Hull -->
+            <path d="M2 23 L48 23 L56 14 L38 14 L36 17 L6 17 Z" fill="#062856"/>
+            <!-- Superstructure / Bridge -->
+            <rect x="6" y="8" width="9" height="9" fill="#062856"/>
+            <rect x="8" y="4" width="5" height="4" fill="#062856"/>
+            <line x1="10.5" y1="0" x2="10.5" y2="4" stroke="#062856" stroke-width="1.5"/>
+            <!-- Cargo Containers -->
+            <rect x="18" y="10" width="8" height="6" rx="0.5" fill="#0284C7"/>
+            <rect x="27" y="10" width="8" height="6" rx="0.5" fill="#062856"/>
+            <rect x="18" y="4" width="8" height="5" rx="0.5" fill="#0EA5E9"/>
+            <rect x="27" y="4" width="8" height="5" rx="0.5" fill="#0284C7"/>
+          </g>
+
+          <!-- Sweeping Blue Ocean Wave -->
+          <path d="M52 58 C115 26, 175 28, 222 44 C265 58, 308 52, 345 33 C308 62, 260 66, 215 51 C168 35, 112 34, 52 58 Z" fill="url(#waveBlueNav)"/>
+          <path d="M85 52 C135 32, 180 35, 220 48 C262 61, 302 56, 338 38 C302 58, 260 62, 218 49 C178 36, 132 35, 85 52 Z" fill="#38BDF8" opacity="0.75"/>
+
+          <!-- Sweeping Orange Arrow -->
+          <path d="M216 47 C258 55, 302 47, 342 26 L337 21 L356 20 L348 37 L344 31 C304 53, 258 60, 216 47 Z" fill="url(#arrowOrangeNav)"/>
+
+          <!-- 8-Point Compass Star -->
+          <g transform="translate(374, 18)">
+            <circle cx="0" cy="0" r="14" stroke="#EA580C" stroke-width="1.2" fill="none" opacity="0.85"/>
+            <!-- Main 4 points -->
+            <polygon points="0,-18 3.5,-3.5 18,0 3.5,3.5 0,18 -3.5,3.5 -18,0 -3.5,-3.5" fill="#F97316"/>
+            <polygon points="0,-18 3.5,-3.5 0,0" fill="#FBBF24"/>
+            <polygon points="18,0 3.5,3.5 0,0" fill="#EA580C"/>
+            <polygon points="0,18 -3.5,3.5 0,0" fill="#FBBF24"/>
+            <polygon points="-18,0 -3.5,-3.5 0,0" fill="#EA580C"/>
+            <!-- Diagonal points -->
+            <polygon points="9,-9 2.2,0 9,9 0,2.2 -9,9 -2.2,0 -9,-9 0,-2.2" fill="#F59E0B"/>
+          </g>
+
+          <!-- Wordmark: MarineStock (Deep Navy) + Hub (Gradient Orange) -->
+          <text x="16" y="88" font-family="'Plus Jakarta Sans', sans-serif" font-weight="800" font-size="38" letter-spacing="-1">
+            <tspan fill="#062856">MarineStock</tspan><tspan fill="url(#hubGradNav)">Hub</tspan>
+          </text>
+          <!-- Small orange triangle accent over 'i' in Marine -->
+          <polygon points="122,57 131,61 122,65" fill="#F97316"/>
+          <!-- Small blue wave flourish under 'M' -->
+          <path d="M22 86 Q32 93 43 85" stroke="#0284C7" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+
+          <!-- Exact Subtitle -->
+          <text x="18" y="106" font-family="'Inter', sans-serif" font-weight="600" font-size="10.2" letter-spacing="2.85" fill="#062856">
+            FIND  |  CONNECT  |  SOURCE  |  AT SEA. WORLDWIDE.
+          </text>
+        </svg>
+      </a>
+
+      <!-- Desktop Navigation Links -->
+      <nav class="hidden lg:flex items-center gap-7 text-sm font-semibold text-slate-600">
+        <a href="#challenge" class="hover:text-ocean-900 transition-colors">Industry Challenge</a>
+        <a href="#approach" class="hover:text-ocean-900 transition-colors">6-Step Approach</a>
+        <a href="#playbooks" class="hover:text-ocean-900 transition-colors">Buyer &amp; Seller Playbooks</a>
+        <a href="#departments" class="hover:text-ocean-900 transition-colors">Departments</a>
+        <a href="#beyond" class="hover:text-ocean-900 transition-colors">Beyond Discovery</a>
+      </nav>
+
+      <!-- Header CTA -->
+      <div class="flex items-center gap-3">
+        <a href="/login" target="_top" class="inline-flex items-center gap-2 border border-ocean-900 text-ocean-900 hover:bg-ocean-900 hover:text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2.5 rounded-xl transition-all">
+          <span>Login</span>
+        </a>
+        <a href="#connect" class="inline-flex items-center gap-2 bg-ocean-900 hover:bg-ocean-800 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2.5 rounded-xl transition-all shadow-sm hover:shadow">
+          <span>Book Demo</span>
+          <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- HERO SECTION -->
+  <section id="top" class="relative overflow-hidden bg-ocean-900 text-white maritime-grid pt-14 pb-20 lg:pt-24 lg:pb-28">
+    <!-- Ambient Ocean Glows -->
+    <div class="absolute -top-24 -right-24 w-96 h-96 bg-ocean-600/20 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="absolute -bottom-32 -left-24 w-96 h-96 bg-amber-500/15 rounded-full blur-3xl pointer-events-none"></div>
+
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+      <div class="grid lg:grid-cols-12 gap-12 items-center">
+        
+        <!-- Left Column: Core Value Proposition & Role Entry -->
+        <div class="lg:col-span-7 space-y-7">
+          <div class="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm">
+            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span class="text-xs font-semibold tracking-widest uppercase text-amber-300">FIND | CONNECT | SOURCE | AT SEA. WORLDWIDE.</span>
+          </div>
+
+          <h1 class="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.1]">
+            Find the stock.<br/>
+            <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-amber-500 to-orange-400">
+              Connect with the source.
+            </span>
+          </h1>
+
+          <p class="text-lg sm:text-xl text-slate-300 max-w-2xl leading-relaxed font-normal">
+            A smarter discovery journey for marine buyers and suppliers.
+          </p>
+
+          <!-- Interactive Role Entry Buttons -->
+          <div class="pt-2 flex flex-col sm:flex-row gap-4">
+            <button onclick="selectRoleAndScroll('buyer')" class="group inline-flex items-center justify-center gap-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-white font-display font-bold text-sm sm:text-base px-7 py-4 rounded-xl shadow-glow-orange transition-all duration-200 transform hover:-translate-y-0.5">
+              <span>I AM A BUYER</span>
+              <svg class="w-5 h-5 transition-transform group-hover:translate-x-1" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
+            </button>
+
+            <button onclick="selectRoleAndScroll('seller')" class="group inline-flex items-center justify-center gap-3 bg-ocean-600 hover:bg-ocean-500 text-white font-display font-bold text-sm sm:text-base px-7 py-4 rounded-xl shadow-glow-cyan transition-all duration-200 transform hover:-translate-y-0.5 border border-sky-400/30">
+              <span>I AM A SELLER →</span>
+            </button>
+          </div>
+
+          <!-- Enter the platform -->
+          <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm font-semibold">
+            <a href="/buyer/register" target="_top" class="text-amber-300 hover:text-white transition-colors">Register as Buyer →</a>
+            <a href="/seller/register" target="_top" class="text-sky-300 hover:text-white transition-colors">Register as Seller →</a>
+            <a href="/login" target="_top" class="text-slate-300 hover:text-white transition-colors">Already registered? Login →</a>
+          </div>
+
+          <!-- Direct Domain & Email Quick Strip -->
+          <div class="pt-4 flex flex-wrap items-center gap-6 text-xs sm:text-sm text-slate-400 border-t border-white/10">
+            <a href="https://marinestockhub.com" target="_blank" rel="noopener" class="hover:text-white transition-colors flex items-center gap-2">
+              <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9"/></svg>
+              <span>marinestockhub.com</span>
+            </a>
+            <button onclick="copyText('growth@marinestockhub.com', 'Email copied: growth@marinestockhub.com')" class="hover:text-white transition-colors flex items-center gap-2">
+              <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+              <span>growth@marinestockhub.com</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Column: Interactive Maritime Radar & Live Discovery Preview Card -->
+        <div class="lg:col-span-5">
+          <div class="relative bg-ocean-800/80 backdrop-blur-xl border border-white/15 rounded-2xl p-6 sm:p-8 shadow-luxury-dark">
+            <div class="flex items-center justify-between pb-5 border-b border-white/10">
+              <div>
+                <p class="text-[11px] font-bold tracking-widest uppercase text-sky-400">ONE MARKETPLACE PROPOSITION</p>
+                <h2 class="font-display font-bold text-lg text-white mt-0.5">Availability-First Discovery</h2>
+              </div>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 text-xs font-semibold border border-emerald-400/20">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Live Network
+              </span>
+            </div>
+
+            <!-- Interactive SVG Maritime Trade Route Graphic -->
+            <div class="my-6 relative rounded-xl bg-ocean-950/90 border border-white/10 p-4 overflow-hidden">
+              <svg class="w-full h-44" viewBox="0 0 400 170" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <!-- Radar Concentric Circles -->
+                <circle cx="200" cy="85" r="72" stroke="#0284C7" stroke-opacity="0.2" stroke-dasharray="4 4"/>
+                <circle cx="200" cy="85" r="46" stroke="#0284C7" stroke-opacity="0.3"/>
+                <circle cx="200" cy="85" r="20" stroke="#F97316" stroke-opacity="0.4"/>
+                
+                <!-- Global Arcs -->
+                <path d="M45 120 Q 130 25 200 85 T 355 50" stroke="url(#routeGrad)" stroke-width="2.2" fill="none"/>
+                <path d="M70 45 Q 150 110 200 85 T 330 130" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.65" fill="none"/>
+                
+                <defs>
+                  <linearGradient id="routeGrad" x1="45" y1="120" x2="355" y2="50" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#0EA5E9"/>
+                    <stop offset="50%" stop-color="#F59E0B"/>
+                    <stop offset="100%" stop-color="#F97316"/>
+                  </linearGradient>
+                </defs>
+
+                <!-- Nodes -->
+                <circle cx="45" cy="120" r="5" fill="#0EA5E9"/>
+                <text x="24" y="140" fill="#94A3B8" font-size="9" font-weight="600">VESSEL PMS</text>
+
+                <circle cx="200" cy="85" r="7" fill="#F97316"/>
+                <circle cx="200" cy="85" r="13" stroke="#F97316" stroke-opacity="0.5" class="radar-ring"/>
+                <text x="163" y="112" fill="#F8FAFC" font-size="9" font-weight="700">MARINESTOCKHUB</text>
+
+                <circle cx="355" cy="50" r="5" fill="#10B981"/>
+                <text x="305" y="37" fill="#94A3B8" font-size="9" font-weight="600">VERIFIED STOCK</text>
+              </svg>
+            </div>
+
+            <!-- Two-Sided Snapshot -->
+            <div class="grid grid-cols-2 gap-3 text-xs">
+              <div class="bg-white/5 border border-white/10 rounded-xl p-3.5">
+                <span class="text-amber-400 font-bold uppercase tracking-wider block mb-1">For Buyers</span>
+                <p class="text-slate-300 leading-relaxed">Shipowners, Ship Managers, Technical Teams &amp; Purchasing.</p>
+              </div>
+              <div class="bg-white/5 border border-white/10 rounded-xl p-3.5">
+                <span class="text-sky-400 font-bold uppercase tracking-wider block mb-1">For Sellers</span>
+                <p class="text-slate-300 leading-relaxed">Suppliers, Traders, Distributors, Ship Chandlers &amp; OEMs.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: THE INDUSTRY CHALLENGE & OPPORTUNITY -->
+  <section id="challenge" class="py-20 lg:py-24 bg-white maritime-grid-light border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      
+      <!-- Section Header -->
+      <div class="max-w-3xl">
+        <span class="text-xs font-bold tracking-widest uppercase text-amber-600 block mb-2">THE INDUSTRY CHALLENGE</span>
+        <h2 class="font-display text-3xl sm:text-4xl font-extrabold text-ocean-900 tracking-tight">
+          Marine sourcing is still more fragmented than it should be.
+        </h2>
+      </div>
+
+      <!-- Two-Column Friction Cards -->
+      <div class="mt-12 grid md:grid-cols-2 gap-8">
+        
+        <!-- What Buyers Experience -->
+        <div class="bg-pearl rounded-2xl p-8 border border-slate-200/90 shadow-luxury hover:border-amber-400/60 transition-all">
+          <div class="flex items-center gap-3.5 mb-6">
+            <div class="w-11 h-11 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center border border-amber-500/20">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+            </div>
+            <div>
+              <h3 class="font-display font-bold text-lg text-ocean-900">WHAT BUYERS EXPERIENCE</h3>
+              <p class="text-xs font-medium text-slate-500">Shipowners | Ship Managers | Technical Teams | Purchasing</p>
+            </div>
+          </div>
+
+          <ul class="space-y-4 text-sm sm:text-base text-slate-700">
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+              <span>Stock details scattered across supplier contacts, catalogues and inboxes.</span>
+            </li>
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+              <span>Make, model and part numbers may be incomplete or inconsistent.</span>
+            </li>
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+              <span>Availability, condition, location and delivery need supplier-by-supplier checks.</span>
+            </li>
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+              <span>Urgent requirements create repeated calls and follow-ups.</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- What Sellers Experience -->
+        <div class="bg-pearl rounded-2xl p-8 border border-slate-200/90 shadow-luxury hover:border-ocean-600/60 transition-all">
+          <div class="flex items-center gap-3.5 mb-6">
+            <div class="w-11 h-11 rounded-xl bg-ocean-600/10 text-ocean-600 flex items-center justify-center border border-ocean-600/20">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+            </div>
+            <div>
+              <h3 class="font-display font-bold text-lg text-ocean-900">WHAT SELLERS EXPERIENCE</h3>
+              <p class="text-xs font-medium text-slate-500">Suppliers | Traders | Distributors | Ship Chandlers | OEMs</p>
+            </div>
+          </div>
+
+          <ul class="space-y-4 text-sm sm:text-base text-slate-700">
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-ocean-600 shrink-0"></span>
+              <span>Available inventory can remain invisible beyond existing customers.</span>
+            </li>
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-ocean-600 shrink-0"></span>
+              <span>Catalogues are difficult to keep current and easy to overlook.</span>
+            </li>
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-ocean-600 shrink-0"></span>
+              <span>Smaller suppliers need a scalable digital shopfront.</span>
+            </li>
+            <li class="flex items-start gap-3">
+              <span class="mt-1.5 w-2 h-2 rounded-full bg-ocean-600 shrink-0"></span>
+              <span>Enquiries arrive across calls, email and messaging apps.</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- The Opportunity Banner -->
+      <div class="mt-10 bg-gradient-to-r from-ocean-900 via-ocean-800 to-ocean-900 rounded-2xl p-7 sm:p-9 text-white shadow-luxury relative overflow-hidden">
+        <div class="absolute right-0 top-0 bottom-0 w-1/3 bg-gradient-to-l from-amber-500/15 to-transparent pointer-events-none"></div>
+        <div class="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div class="space-y-2 max-w-3xl">
+            <span class="text-xs font-bold tracking-widest uppercase text-amber-400">THE OPPORTUNITY</span>
+            <p class="text-base sm:text-lg font-medium text-white leading-relaxed">
+              Buyers need a clearer route from equipment requirement to potential stock source. Sellers need a practical way to make inventory discoverable.
+            </p>
+            <p class="text-sm text-sky-300 font-semibold">
+              One marketplace proposition. Two sides of the same marine supply challenge.
+            </p>
+          </div>
+          <div class="shrink-0">
+            <a href="#approach" class="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 border border-white/20 text-white text-sm font-semibold px-5 py-3 rounded-xl transition-all">
+              <span>Explore the Approach</span>
+              <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: INTERACTIVE 6-STEP CONNECTED JOURNEY -->
+  <section id="approach" class="py-20 lg:py-24 bg-pearl border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+        <div>
+          <span class="text-xs font-bold tracking-widest uppercase text-ocean-600 block mb-2">THE MARINESTOCKHUB APPROACH</span>
+          <h2 class="font-display text-3xl sm:text-4xl font-extrabold text-ocean-900 tracking-tight">
+            One connected journey. From vessel requirement to supplier connection.
+          </h2>
+        </div>
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          Click any step below to inspect workflow details
+        </p>
+      </div>
+
+      <!-- 6 Interactive Step Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5" id="journey-steps-grid">
+        <!-- Populated & managed by JS for crisp interactivity -->
+      </div>
+
+      <!-- Dynamic Step Detail Panel -->
+      <div id="journey-detail-panel" class="mt-8 bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-luxury transition-all">
+        <!-- Populated dynamically by JS -->
+      </div>
+
+      <!-- The Goal Strip -->
+      <div class="mt-8 bg-ocean-100/60 border border-sky-200 rounded-2xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <span class="text-xs font-bold tracking-widest uppercase text-ocean-700 block mb-1">THE GOAL</span>
+          <p class="text-sm sm:text-base font-semibold text-ocean-900">
+            Reduce discovery friction. Improve information visibility. Create more useful connections across the marine supply chain.
+          </p>
+        </div>
+        <span class="text-xs font-bold tracking-widest text-ocean-700 whitespace-nowrap">FIND | CONNECT | SOURCE</span>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- SECTION 4: INTERACTIVE ROLE PLAYBOOKS (FOR BUYERS & FOR SELLERS) -->
+  <section id="playbooks" class="py-20 lg:py-24 bg-white border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      
+      <!-- Interactive Role Toggle Header -->
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-10 border-b border-slate-200">
+        <div>
+          <span class="text-xs font-bold tracking-widest uppercase text-amber-600 block mb-2">TAILORED WORKFLOWS &amp; READINESS SIMULATOR</span>
+          <h2 class="font-display text-3xl sm:text-4xl font-extrabold text-ocean-900 tracking-tight">
+            Built for both sides of maritime procurement
+          </h2>
+        </div>
+
+        <!-- Role Switcher Tabs -->
+        <div class="inline-flex p-1.5 bg-slate-100 rounded-xl border border-slate-200 self-start">
+          <button id="tab-buyer" onclick="switchRole('buyer')" class="px-5 py-2.5 rounded-lg font-display font-bold text-sm transition-all bg-ocean-900 text-white shadow-sm">
+            FOR BUYERS
+          </button>
+          <button id="tab-seller" onclick="switchRole('seller')" class="px-5 py-2.5 rounded-lg font-display font-bold text-sm transition-all text-slate-600 hover:text-ocean-900">
+            FOR SELLERS
+          </button>
+        </div>
+      </div>
+
+      <!-- BUYER VIEW -->
+      <div id="view-buyer" class="mt-10 space-y-10">
+        <div class="grid lg:grid-cols-12 gap-8 items-start">
+          <!-- Left 7 Cols: Buyer Value & 4-Step Flow -->
+          <div class="lg:col-span-7 space-y-6">
+            <div class="inline-block px-3 py-1 rounded-md bg-amber-100 text-amber-800 text-xs font-bold tracking-wider uppercase">
+              FOR SHIPOWNERS | SHIP MANAGERS | TECHNICAL TEAMS | PURCHASING
+            </div>
+            <h3 class="font-display text-2xl sm:text-3xl font-extrabold text-ocean-900">
+              Your next spare could be closer than you think.
+            </h3>
+
+            <!-- 4 Buyer Steps -->
+            <div class="grid sm:grid-cols-2 gap-4 pt-2">
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-amber-600 tracking-wider">01</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">IDENTIFY</h4>
+                <p class="text-sm text-slate-600 mt-1">Make, Model, Part number</p>
+              </div>
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-amber-600 tracking-wider">02</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">DISCOVER</h4>
+                <p class="text-sm text-slate-600 mt-1">Explore supplier stock listings</p>
+              </div>
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-amber-600 tracking-wider">03</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">ENQUIRE</h4>
+                <p class="text-sm text-slate-600 mt-1">Ask about availability</p>
+              </div>
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-amber-600 tracking-wider">04</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">VERIFY</h4>
+                <p class="text-sm text-slate-600 mt-1">Check fit, condition and commercial terms</p>
+              </div>
+            </div>
+
+            <!-- Start With Your Vessel Equipment List Callout -->
+            <div class="p-6 rounded-2xl bg-ocean-900 text-white space-y-3">
+              <div class="flex items-center gap-2 text-amber-400 font-display font-bold text-sm uppercase tracking-wider">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                <span>START WITH YOUR VESSEL EQUIPMENT LIST</span>
+              </div>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Share department, equipment type, make, model and part number where available. If your PMS can export this information, an Excel export is a practical starting point.
+              </p>
+              <div class="pt-2">
+                <a href="https://company.marinestockhub.in/Information/" target="_blank" rel="noopener" class="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-300 hover:text-white transition-colors">
+                  <span>VIEW PLATFORM INFORMATION</span>
+                  <span>→</span>
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right 5 Cols: Interactive Buyer Enquiry Readiness Simulator -->
+          <div class="lg:col-span-5 bg-pearl rounded-2xl p-6 sm:p-7 border border-slate-200 shadow-luxury">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <span class="text-[11px] font-bold uppercase tracking-widest text-amber-600">INTERACTIVE TOOL</span>
+                <h4 class="font-display font-bold text-lg text-ocean-900">Buyer Enquiry Readiness</h4>
+              </div>
+              <span id="buyer-score-badge" class="px-3 py-1 rounded-full text-xs font-extrabold bg-amber-500/15 text-amber-700">60% Ready</span>
+            </div>
+            <p class="text-xs text-slate-600 mb-4">
+              Toggle the data points you have ready from your PMS or vessel list to see how fast suppliers can verify stock:
+            </p>
+
+            <!-- Progress Bar -->
+            <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden mb-5">
+              <div id="buyer-progress-bar" class="h-full bg-gradient-to-r from-amber-500 to-ocean-600 transition-all duration-300" style="width: 60%"></div>
+            </div>
+
+            <div class="space-y-2.5 text-sm" id="buyer-checklist">
+              <label class="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-amber-400">
+                <input type="checkbox" checked onchange="updateReadiness('buyer')" class="w-4 h-4 accent-amber-600 rounded">
+                <span class="font-medium text-ocean-900">Vessel Department &amp; Equipment Type</span>
+              </label>
+              <label class="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-amber-400">
+                <input type="checkbox" checked onchange="updateReadiness('buyer')" class="w-4 h-4 accent-amber-600 rounded">
+                <span class="font-medium text-ocean-900">Equipment Make &amp; Model</span>
+              </label>
+              <label class="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-amber-400">
+                <input type="checkbox" checked onchange="updateReadiness('buyer')" class="w-4 h-4 accent-amber-600 rounded">
+                <span class="font-medium text-ocean-900">Serial / Part Number</span>
+              </label>
+              <label class="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-amber-400">
+                <input type="checkbox" onchange="updateReadiness('buyer')" class="w-4 h-4 accent-amber-600 rounded">
+                <span class="font-medium text-ocean-900">PMS Excel Export Attached</span>
+              </label>
+              <label class="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-amber-400">
+                <input type="checkbox" onchange="updateReadiness('buyer')" class="w-4 h-4 accent-amber-600 rounded">
+                <span class="font-medium text-ocean-900">Target Port &amp; Delivery Window</span>
+              </label>
+            </div>
+
+            <p id="buyer-status-note" class="mt-4 text-xs font-medium text-slate-600 bg-white p-3 rounded-xl border border-slate-200">
+              Good baseline: Make, model, and part number allow direct supplier stock matching.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- SELLER VIEW -->
+      <div id="view-seller" class="mt-10 space-y-10 hidden">
+        <div class="grid lg:grid-cols-12 gap-8 items-start">
+          <!-- Left 7 Cols: Seller Value & 4-Step Flow -->
+          <div class="lg:col-span-7 space-y-6">
+            <div class="inline-block px-3 py-1 rounded-md bg-sky-100 text-ocean-800 text-xs font-bold tracking-wider uppercase">
+              FOR SUPPLIERS | TRADERS | DISTRIBUTORS | SHIP CHANDLERS | OEMS
+            </div>
+            <h3 class="font-display text-2xl sm:text-3xl font-extrabold text-ocean-900">
+              Your inventory deserves a wider audience.
+            </h3>
+
+            <!-- 4 Seller Steps -->
+            <div class="grid sm:grid-cols-2 gap-4 pt-2">
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-ocean-600 tracking-wider">01</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">PRESENT</h4>
+                <p class="text-sm text-slate-600 mt-1">Company profile &amp; Equipment categories</p>
+              </div>
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-ocean-600 tracking-wider">02</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">LIST</h4>
+                <p class="text-sm text-slate-600 mt-1">Stock and item details</p>
+              </div>
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-ocean-600 tracking-wider">03</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">GET FOUND</h4>
+                <p class="text-sm text-slate-600 mt-1">Buyer discovery and enquiries</p>
+              </div>
+              <div class="p-5 rounded-xl bg-pearl border border-slate-200">
+                <span class="text-xs font-extrabold text-ocean-600 tracking-wider">04</span>
+                <h4 class="font-display font-bold text-base text-ocean-900 mt-1">RESPOND</h4>
+                <p class="text-sm text-slate-600 mt-1">Discuss availability and next steps</p>
+              </div>
+            </div>
+
+            <!-- Availability First Callout -->
+            <div class="p-6 rounded-2xl bg-ocean-900 text-white space-y-2.5">
+              <div class="flex items-center gap-2 text-sky-400 font-display font-bold text-sm uppercase tracking-wider">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+                <span>AVAILABILITY FIRST</span>
+              </div>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Public pricing is not part of the initial approach. Suppliers can discuss quotations and commercial terms directly with interested buyers.
+              </p>
+            </div>
+          </div>
+
+          <!-- Right 5 Cols: Interactive "A Strong Listing Should Include" Simulator -->
+          <div class="lg:col-span-5 bg-pearl rounded-2xl p-6 sm:p-7 border border-slate-200 shadow-luxury">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <span class="text-[11px] font-bold uppercase tracking-widest text-ocean-600">LISTING STRENGTH SIMULATOR</span>
+                <h4 class="font-display font-bold text-lg text-ocean-900">A Strong Listing Should Include</h4>
+              </div>
+              <span id="seller-score-badge" class="px-3 py-1 rounded-full text-xs font-extrabold bg-ocean-600/15 text-ocean-700">75% Strong</span>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden mb-5">
+              <div id="seller-progress-bar" class="h-full bg-gradient-to-r from-ocean-600 to-amber-500 transition-all duration-300" style="width: 75%"></div>
+            </div>
+
+            <div class="space-y-2.5 text-sm" id="seller-checklist">
+              <label class="flex items-start gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-ocean-600">
+                <input type="checkbox" checked onchange="updateReadiness('seller')" class="mt-1 w-4 h-4 accent-ocean-600 rounded">
+                <div>
+                  <span class="font-bold text-ocean-900 block">ITEM IDENTITY</span>
+                  <span class="text-xs text-slate-600">Equipment name, Make, Model, Part number</span>
+                </div>
+              </label>
+              <label class="flex items-start gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-ocean-600">
+                <input type="checkbox" checked onchange="updateReadiness('seller')" class="mt-1 w-4 h-4 accent-ocean-600 rounded">
+                <div>
+                  <span class="font-bold text-ocean-900 block">STOCK DETAILS</span>
+                  <span class="text-xs text-slate-600">Condition, Quantity, Availability status</span>
+                </div>
+              </label>
+              <label class="flex items-start gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-ocean-600">
+                <input type="checkbox" checked onchange="updateReadiness('seller')" class="mt-1 w-4 h-4 accent-ocean-600 rounded">
+                <div>
+                  <span class="font-bold text-ocean-900 block">LOCATION</span>
+                  <span class="text-xs text-slate-600">Warehouse, Port, City, Country</span>
+                </div>
+              </label>
+              <label class="flex items-start gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-ocean-600">
+                <input type="checkbox" onchange="updateReadiness('seller')" class="mt-1 w-4 h-4 accent-ocean-600 rounded">
+                <div>
+                  <span class="font-bold text-ocean-900 block">EVIDENCE</span>
+                  <span class="text-xs text-slate-600">Photographs, Specifications, Documents</span>
+                </div>
+              </label>
+            </div>
+
+            <p id="seller-status-note" class="mt-4 text-xs font-medium text-slate-600 bg-white p-3 rounded-xl border border-slate-200">
+              Tip: Adding photographs, specifications, and documents raises buyer confidence to 100%.
+            </p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- SECTION 5: A CONNECTED MARINE SUPPLY JOURNEY (DEPARTMENTS EXPLORER) -->
+  <section id="departments" class="py-20 lg:py-24 bg-pearl border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      
+      <div class="max-w-3xl mb-10">
+        <span class="text-xs font-bold tracking-widest uppercase text-ocean-600 block mb-2">A CONNECTED MARINE SUPPLY JOURNEY</span>
+        <h2 class="font-display text-3xl sm:text-4xl font-extrabold text-ocean-900 tracking-tight">
+          One discovery journey. Multiple departments.
+        </h2>
+      </div>
+
+      <!-- Interactive Department Filter Pills -->
+      <div class="flex flex-wrap gap-2.5 mb-8" id="dept-filter-buttons">
+        <button onclick="filterDepartments('all')" data-dept="all" class="dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-ocean-900 text-white shadow-sm transition-all">
+          All 6 Departments
+        </button>
+        <button onclick="filterDepartments('nav')" data-dept="nav" class="dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-700 border border-slate-200 hover:border-ocean-600 transition-all">
+          Navigation &amp; Communication
+        </button>
+        <button onclick="filterDepartments('engine')" data-dept="engine" class="dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-700 border border-slate-200 hover:border-ocean-600 transition-all">
+          Engine Room
+        </button>
+        <button onclick="filterDepartments('deck')" data-dept="deck" class="dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-700 border border-slate-200 hover:border-ocean-600 transition-all">
+          Deck &amp; Cargo
+        </button>
+        <button onclick="filterDepartments('electrical')" data-dept="electrical" class="dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-700 border border-slate-200 hover:border-ocean-600 transition-all">
+          Electrical &amp; Automation
+        </button>
+        <button onclick="filterDepartments('safety')" data-dept="safety" class="dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-700 border border-slate-200 hover:border-ocean-600 transition-all">
+          Safety &amp; LSA / FFA
+        </button>
+        <button onclick="filterDepartments('stores')" data-dept="stores" class="dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-700 border border-slate-200 hover:border-ocean-600 transition-all">
+          Consumables &amp; Stores
+        </button>
+      </div>
+
+      <!-- 6 Department Cards Grid -->
+      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-6" id="departments-grid">
+        
+        <!-- 1. Navigation & Communication -->
+        <div data-category="nav" class="dept-card bg-white rounded-2xl p-6 border border-slate-200/90 shadow-luxury hover:-translate-y-1 transition-all">
+          <div class="w-11 h-11 rounded-xl bg-ocean-100 text-ocean-700 flex items-center justify-center mb-4">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"/></svg>
+          </div>
+          <h3 class="font-display font-bold text-base text-ocean-900 mb-3">NAVIGATION &amp; COMMUNICATION</h3>
+          <div class="flex flex-wrap gap-2">
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Radar</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">ECDIS</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">GPS</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">AIS</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">VHF</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">GMDSS</span>
+          </div>
+        </div>
+
+        <!-- 2. Engine Room -->
+        <div data-category="engine" class="dept-card bg-white rounded-2xl p-6 border border-slate-200/90 shadow-luxury hover:-translate-y-1 transition-all">
+          <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mb-4">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          </div>
+          <h3 class="font-display font-bold text-base text-ocean-900 mb-3">ENGINE ROOM</h3>
+          <div class="flex flex-wrap gap-2">
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Pumps</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Compressors</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Motors</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Valves</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Purifiers</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Filters</span>
+          </div>
+        </div>
+
+        <!-- 3. Deck & Cargo -->
+        <div data-category="deck" class="dept-card bg-white rounded-2xl p-6 border border-slate-200/90 shadow-luxury hover:-translate-y-1 transition-all">
+          <div class="w-11 h-11 rounded-xl bg-ocean-100 text-ocean-700 flex items-center justify-center mb-4">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v18m0 0l-4-4m4 4l4-4M5 8h14"/></svg>
+          </div>
+          <h3 class="font-display font-bold text-base text-ocean-900 mb-3">DECK &amp; CARGO</h3>
+          <div class="flex flex-wrap gap-2">
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Winches</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Mooring equipment</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Cranes</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Anchors</span>
+          </div>
+        </div>
+
+        <!-- 4. Electrical & Automation -->
+        <div data-category="electrical" class="dept-card bg-white rounded-2xl p-6 border border-slate-200/90 shadow-luxury hover:-translate-y-1 transition-all">
+          <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mb-4">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          </div>
+          <h3 class="font-display font-bold text-base text-ocean-900 mb-3">ELECTRICAL &amp; AUTOMATION</h3>
+          <div class="flex flex-wrap gap-2">
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Sensors</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Controls</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Switchgear</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">PLCs</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Panels</span>
+          </div>
+        </div>
+
+        <!-- 5. Safety & LSA / FFA -->
+        <div data-category="safety" class="dept-card bg-white rounded-2xl p-6 border border-slate-200/90 shadow-luxury hover:-translate-y-1 transition-all">
+          <div class="w-11 h-11 rounded-xl bg-ocean-100 text-ocean-700 flex items-center justify-center mb-4">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+          </div>
+          <h3 class="font-display font-bold text-base text-ocean-900 mb-3">SAFETY &amp; LSA / FFA</h3>
+          <div class="flex flex-wrap gap-2">
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Safety equipment</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Lifesaving</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Firefighting</span>
+          </div>
+        </div>
+
+        <!-- 6. Consumables & Stores -->
+        <div data-category="stores" class="dept-card bg-white rounded-2xl p-6 border border-slate-200/90 shadow-luxury hover:-translate-y-1 transition-all">
+          <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mb-4">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+          </div>
+          <h3 class="font-display font-bold text-base text-ocean-900 mb-3">CONSUMABLES &amp; STORES</h3>
+          <div class="flex flex-wrap gap-2">
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Tools</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Filters</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Valves</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Fittings</span>
+            <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">Marine stores</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Logistics & Delivery Note -->
+      <div class="mt-8 bg-white rounded-2xl p-6 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+        <div class="px-3 py-1.5 rounded-lg bg-ocean-900 text-amber-400 font-display font-bold text-xs uppercase tracking-wider shrink-0">
+          LOGISTICS &amp; DELIVERY
+        </div>
+        <p class="text-sm text-slate-700 leading-relaxed">
+          Buyer and seller should agree packing, dispatch, courier / freight, customs, delivery timelines and receipt inspection. Warehousing or logistics support requires separate confirmation.
+        </p>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- SECTION 6: BEYOND STOCK DISCOVERY -->
+  <section id="beyond" class="py-20 lg:py-24 bg-white border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      
+      <div class="max-w-3xl mb-12">
+        <span class="text-xs font-bold tracking-widest uppercase text-amber-600 block mb-2">BEYOND STOCK DISCOVERY</span>
+        <h2 class="font-display text-3xl sm:text-4xl font-extrabold text-ocean-900 tracking-tight">
+          More visibility around the vessel. More structure around the purchase.
+        </h2>
+      </div>
+
+      <div class="grid lg:grid-cols-3 gap-8">
+        
+        <!-- Card 1: Vessel Information -->
+        <div class="bg-pearl rounded-2xl p-7 border border-slate-200/90 shadow-luxury flex flex-col justify-between">
+          <div>
+            <div class="w-12 h-12 rounded-xl bg-ocean-900 text-sky-400 flex items-center justify-center mb-5">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+            </div>
+            <span class="text-xs font-bold uppercase tracking-widest text-ocean-600">VESSEL INFORMATION</span>
+            <h3 class="font-display font-bold text-xl text-ocean-900 mt-1 mb-4">
+              Know what is installed before you need to source it.
+            </h3>
+            <ul class="space-y-3 text-sm text-slate-700">
+              <li class="flex items-start gap-2.5">
+                <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-ocean-600 shrink-0"></span>
+                <span>Organise equipment by navigation, communication, deck, engine room, electrical, automation and safety.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-ocean-600 shrink-0"></span>
+                <span>Capture make, model, serial / part number and available identifiers.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-ocean-600 shrink-0"></span>
+                <span>Bring manuals, drawings, photographs and specifications together.</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Card 2: Marine Purchase Assist -->
+        <div class="bg-pearl rounded-2xl p-7 border border-slate-200/90 shadow-luxury flex flex-col justify-between">
+          <div>
+            <div class="w-12 h-12 rounded-xl bg-ocean-900 text-amber-400 flex items-center justify-center mb-5">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+            </div>
+            <span class="text-xs font-bold uppercase tracking-widest text-amber-600">MARINE PURCHASE ASSIST</span>
+            <h3 class="font-display font-bold text-xl text-ocean-900 mt-1 mb-4">
+              From a part requirement to a more organised buying process.
+            </h3>
+            <ul class="space-y-3 text-sm text-slate-700">
+              <li class="flex items-start gap-2.5">
+                <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
+                <span>Clarify the requirement using equipment and part details.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
+                <span>Prepare a structured enquiry suppliers can understand.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
+                <span>Review supplier responses and coordinate next steps.</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Card 3: Supplier Business Support -->
+        <div class="bg-pearl rounded-2xl p-7 border border-slate-200/90 shadow-luxury flex flex-col justify-between">
+          <div>
+            <div class="w-12 h-12 rounded-xl bg-ocean-900 text-emerald-400 flex items-center justify-center mb-5">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            </div>
+            <span class="text-xs font-bold uppercase tracking-widest text-ocean-700">SUPPLIER BUSINESS SUPPORT</span>
+            <h3 class="font-display font-bold text-xl text-ocean-900 mt-1 mb-4">
+              Support beyond stock visibility.
+            </h3>
+            <div class="space-y-4 text-sm">
+              <div class="p-3.5 rounded-xl bg-white border border-slate-200">
+                <h4 class="font-display font-bold text-xs uppercase tracking-wider text-ocean-900">INVOICE FINANCING</h4>
+                <p class="text-slate-600 mt-1">Explore eligible invoice funding or discounting through financing partners.</p>
+              </div>
+              <div class="p-3.5 rounded-xl bg-white border border-slate-200">
+                <h4 class="font-display font-bold text-xs uppercase tracking-wider text-ocean-900">TRADE CREDIT INSURANCE</h4>
+                <p class="text-slate-600 mt-1">Explore suitable trade-credit protection through insurance partners.</p>
+              </div>
+            </div>
+          </div>
+          <p class="mt-5 pt-4 border-t border-slate-200 text-[11px] text-slate-500 leading-relaxed">
+            Partner-led; subject to eligibility, underwriting, approval and separate agreements. No finance or cover is guaranteed.
+          </p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 7: LET'S CONNECT & DEMO BOOKING (EXACT CONTACT DETAILS UNCHANGED) -->
+  <section id="connect" class="py-20 lg:py-24 bg-ocean-900 text-white maritime-grid relative overflow-hidden">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+      
+      <div class="grid lg:grid-cols-12 gap-12 items-center">
+        
+        <!-- Left 7 Cols: Exact Contact Directory -->
+        <div class="lg:col-span-7 space-y-6">
+          <span class="text-xs font-bold tracking-widest uppercase text-amber-400 block">
+            YOUR NEXT MARINE SOURCING CONNECTION STARTS HERE
+          </span>
+          <h2 class="font-display text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight">
+            Ready to find. Ready to connect.
+          </h2>
+          <p class="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
+            Bring your equipment requirement or supplier stock list. Start with the information you already have.
+          </p>
+
+          <div class="pt-2">
+            <h3 class="font-display font-bold text-sm uppercase tracking-widest text-sky-400 mb-4">LET'S CONNECT</h3>
+            
+            <div class="grid sm:grid-cols-2 gap-4">
+              <!-- Email -->
+              <div class="bg-ocean-800/80 border border-white/15 rounded-xl p-4 flex items-start justify-between gap-3">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">EMAIL</span>
+                  <a href="mailto:growth@marinestockhub.com" class="text-sm font-semibold text-white hover:text-amber-400 transition-colors break-all">
+                    growth@marinestockhub.com
+                  </a>
+                </div>
+                <button onclick="copyText('growth@marinestockhub.com', 'Email copied: growth@marinestockhub.com')" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition-colors" title="Copy Email">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                </button>
+              </div>
+
+              <!-- Mobile / WhatsApp -->
+              <div class="bg-ocean-800/80 border border-white/15 rounded-xl p-4 flex items-start justify-between gap-3">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">MOBILE / WHATSAPP</span>
+                  <a href="https://wa.me/918652553552" target="_blank" rel="noopener" class="text-sm font-semibold text-white hover:text-amber-400 transition-colors">
+                    +91 86525 53552
+                  </a>
+                </div>
+                <button onclick="copyText('+91 86525 53552', 'Phone/WhatsApp copied: +91 86525 53552')" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition-colors" title="Copy Phone">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                </button>
+              </div>
+
+              <!-- WhatsApp Username -->
+              <div class="bg-ocean-800/80 border border-white/15 rounded-xl p-4 flex items-start justify-between gap-3">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">WHATSAPP USERNAME</span>
+                  <span class="text-sm font-semibold text-white">MarineStockHubb</span>
+                </div>
+                <button onclick="copyText('MarineStockHubb', 'WhatsApp username copied: MarineStockHubb')" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition-colors" title="Copy Username">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                </button>
+              </div>
+
+              <!-- Website -->
+              <div class="bg-ocean-800/80 border border-white/15 rounded-xl p-4 flex items-start justify-between gap-3">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">WEBSITE</span>
+                  <a href="https://marinestockhub.com" target="_blank" rel="noopener" class="text-sm font-semibold text-white hover:text-sky-400 transition-colors">
+                    marinestockhub.com
+                  </a>
+                </div>
+                <a href="https://marinestockhub.com" target="_blank" rel="noopener" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition-colors" title="Open Website">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                </a>
+              </div>
+
+              <!-- Platform Information -->
+              <div class="bg-ocean-800/80 border border-white/15 rounded-xl p-4 flex items-start justify-between gap-3">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">PLATFORM INFORMATION</span>
+                  <a href="https://company.marinestockhub.in/Information/" target="_blank" rel="noopener" class="text-sm font-semibold text-white hover:text-sky-400 transition-colors break-all">
+                    company.marinestockhub.in/Information/
+                  </a>
+                </div>
+                <a href="https://company.marinestockhub.in/Information/" target="_blank" rel="noopener" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition-colors" title="Explore the Platform">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                </a>
+              </div>
+
+              <!-- LinkedIn -->
+              <div class="bg-ocean-800/80 border border-white/15 rounded-xl p-4 flex items-start justify-between gap-3">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">LINKEDIN</span>
+                  <a href="https://www.linkedin.com/company/marinestockhubb/" target="_blank" rel="noopener" class="text-sm font-semibold text-white hover:text-sky-400 transition-colors">
+                    /company/marinestockhubb/
+                  </a>
+                </div>
+                <a href="https://www.linkedin.com/company/marinestockhubb/" target="_blank" rel="noopener" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition-colors" title="Open LinkedIn">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                </a>
+              </div>
+            </div>
+
+            <!-- Action Links -->
+            <div class="mt-6 flex flex-wrap gap-4">
+              <a href="https://company.marinestockhub.in/Information/" target="_blank" rel="noopener" class="inline-flex items-center gap-2 bg-ocean-600 hover:bg-ocean-500 text-white font-display font-bold text-sm px-6 py-3.5 rounded-xl transition-all shadow-glow-cyan">
+                <span>EXPLORE THE PLATFORM →</span>
+              </a>
+              <button onclick="openDemoModal()" class="inline-flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-white font-display font-bold text-sm px-6 py-3.5 rounded-xl transition-all shadow-glow-orange">
+                <span>BOOK THE DEMO →</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right 5 Cols: Luxury Demo Booking QR Card -->
+        <div class="lg:col-span-5">
+          <div class="bg-white text-ocean-900 rounded-2xl p-8 shadow-luxury-dark border border-white/20 text-center max-w-md mx-auto">
+            <span class="inline-block px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold tracking-widest uppercase mb-3">
+              BOOK THE DEMO →
+            </span>
+            <h3 class="font-display font-extrabold text-2xl text-ocean-900">
+              Schedule a Live Walkthrough
+            </h3>
+            <p class="text-xs text-slate-600 mt-1 mb-6">
+              Scan with your mobile camera or click below to book a tailored buyer or supplier session.
+            </p>
+
+            <!-- Crisp High-Contrast Vector QR Code Frame -->
+            <div class="inline-block p-5 bg-pearl rounded-2xl border-2 border-ocean-900/10 shadow-inner">
+              <svg class="w-44 h-44 mx-auto" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Scan to Book Demo QR Code">
+                <rect width="200" height="200" fill="white"/>
+                <!-- Top-Left Finder Pattern -->
+                <rect x="14" y="14" width="48" height="48" rx="6" stroke="#061428" stroke-width="8"/>
+                <rect x="28" y="28" width="20" height="20" rx="2" fill="#061428"/>
+                <!-- Top-Right Finder Pattern -->
+                <rect x="138" y="14" width="48" height="48" rx="6" stroke="#061428" stroke-width="8"/>
+                <rect x="152" y="28" width="20" height="20" rx="2" fill="#061428"/>
+                <!-- Bottom-Left Finder Pattern -->
+                <rect x="14" y="138" width="48" height="48" rx="6" stroke="#061428" stroke-width="8"/>
+                <rect x="28" y="152" width="20" height="20" rx="2" fill="#061428"/>
+                
+                <!-- Deterministic QR Matrix Modules -->
+                <g fill="#061428">
+                  <rect x="76" y="14" width="10" height="10"/><rect x="98" y="14" width="10" height="10"/><rect x="118" y="14" width="10" height="10"/>
+                  <rect x="76" y="34" width="10" height="10"/><rect x="88" y="34" width="10" height="10"/><rect x="118" y="34" width="10" height="10"/>
+                  <rect x="76" y="54" width="10" height="10"/><rect x="108" y="54" width="10" height="10"/>
+                  <rect x="14" y="76" width="10" height="10"/><rect x="34" y="76" width="10" height="10"/><rect x="54" y="76" width="10" height="10"/>
+                  <rect x="14" y="96" width="10" height="10"/><rect x="44" y="96" width="10" height="10"/><rect x="64" y="96" width="10" height="10"/>
+                  <rect x="24" y="116" width="10" height="10"/><rect x="54" y="116" width="10" height="10"/>
+                  <rect x="138" y="76" width="10" height="10"/><rect x="158" y="76" width="10" height="10"/><rect x="176" y="76" width="10" height="10"/>
+                  <rect x="138" y="96" width="10" height="10"/><rect x="168" y="96" width="10" height="10"/>
+                  <rect x="148" y="116" width="10" height="10"/><rect x="176" y="116" width="10" height="10"/>
+                  <rect x="76" y="138" width="10" height="10"/><rect x="98" y="138" width="10" height="10"/><rect x="128" y="138" width="10" height="10"/>
+                  <rect x="88" y="158" width="10" height="10"/><rect x="118" y="158" width="10" height="10"/><rect x="148" y="158" width="10" height="10"/><rect x="176" y="158" width="10" height="10"/>
+                  <rect x="76" y="176" width="10" height="10"/><rect x="108" y="176" width="10" height="10"/><rect x="138" y="176" width="10" height="10"/><rect x="168" y="176" width="10" height="10"/>
+                </g>
+
+                <!-- Center Maritime Compass Badge -->
+                <rect x="76" y="76" width="48" height="48" rx="10" fill="#061428"/>
+                <polygon points="100,82 104,96 118,100 104,104 100,118 96,104 82,100 96,96" fill="#F97316"/>
+              </svg>
+            </div>
+
+            <div class="mt-4">
+              <span class="font-display font-extrabold text-sm tracking-widest uppercase text-ocean-900 block">
+                SCAN TO BOOK
+              </span>
+            </div>
+
+            <button onclick="openDemoModal()" class="mt-5 w-full bg-ocean-900 hover:bg-ocean-800 text-white font-display font-bold text-sm py-3.5 px-5 rounded-xl transition-all">
+              Interactive Demo Request Form
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- FOOTER WITH EXACT LOGO & PRODUCT SCOPE NOTE -->
+  <footer class="bg-white border-t border-slate-200 py-12">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+      
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <!-- Exact MarineStockHub Vector Logo in Footer -->
+        <svg class="h-12 w-auto" viewBox="0 0 460 112" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="hubGradFoot" x1="275" y1="52" x2="405" y2="92" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#F59E0B"/>
+              <stop offset="55%" stop-color="#F97316"/>
+              <stop offset="100%" stop-color="#EA580C"/>
+            </linearGradient>
+            <linearGradient id="waveBlueFoot" x1="55" y1="55" x2="345" y2="45" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#062856"/>
+              <stop offset="50%" stop-color="#0284C7"/>
+              <stop offset="100%" stop-color="#0EA5E9"/>
+            </linearGradient>
+            <linearGradient id="arrowOrangeFoot" x1="215" y1="54" x2="365" y2="26" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#F59E0B"/>
+              <stop offset="100%" stop-color="#F97316"/>
+            </linearGradient>
+          </defs>
+          <g transform="translate(166, 17)">
+            <path d="M2 23 L48 23 L56 14 L38 14 L36 17 L6 17 Z" fill="#062856"/>
+            <rect x="6" y="8" width="9" height="9" fill="#062856"/>
+            <rect x="8" y="4" width="5" height="4" fill="#062856"/>
+            <line x1="10.5" y1="0" x2="10.5" y2="4" stroke="#062856" stroke-width="1.5"/>
+            <rect x="18" y="10" width="8" height="6" rx="0.5" fill="#0284C7"/>
+            <rect x="27" y="10" width="8" height="6" rx="0.5" fill="#062856"/>
+            <rect x="18" y="4" width="8" height="5" rx="0.5" fill="#0EA5E9"/>
+            <rect x="27" y="4" width="8" height="5" rx="0.5" fill="#0284C7"/>
+          </g>
+          <path d="M52 58 C115 26, 175 28, 222 44 C265 58, 308 52, 345 33 C308 62, 260 66, 215 51 C168 35, 112 34, 52 58 Z" fill="url(#waveBlueFoot)"/>
+          <path d="M85 52 C135 32, 180 35, 220 48 C262 61, 302 56, 338 38 C302 58, 260 62, 218 49 C178 36, 132 35, 85 52 Z" fill="#38BDF8" opacity="0.75"/>
+          <path d="M216 47 C258 55, 302 47, 342 26 L337 21 L356 20 L348 37 L344 31 C304 53, 258 60, 216 47 Z" fill="url(#arrowOrangeFoot)"/>
+          <g transform="translate(374, 18)">
+            <circle cx="0" cy="0" r="14" stroke="#EA580C" stroke-width="1.2" fill="none" opacity="0.85"/>
+            <polygon points="0,-18 3.5,-3.5 18,0 3.5,3.5 0,18 -3.5,3.5 -18,0 -3.5,-3.5" fill="#F97316"/>
+            <polygon points="0,-18 3.5,-3.5 0,0" fill="#FBBF24"/>
+            <polygon points="18,0 3.5,3.5 0,0" fill="#EA580C"/>
+            <polygon points="0,18 -3.5,3.5 0,0" fill="#FBBF24"/>
+            <polygon points="-18,0 -3.5,-3.5 0,0" fill="#EA580C"/>
+            <polygon points="9,-9 2.2,0 9,9 0,2.2 -9,9 -2.2,0 -9,-9 0,-2.2" fill="#F59E0B"/>
+          </g>
+          <text x="16" y="88" font-family="'Plus Jakarta Sans', sans-serif" font-weight="800" font-size="38" letter-spacing="-1">
+            <tspan fill="#062856">MarineStock</tspan><tspan fill="url(#hubGradFoot)">Hub</tspan>
+          </text>
+          <polygon points="122,57 131,61 122,65" fill="#F97316"/>
+          <path d="M22 86 Q32 93 43 85" stroke="#0284C7" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+          <text x="18" y="106" font-family="'Inter', sans-serif" font-weight="600" font-size="10.2" letter-spacing="2.85" fill="#062856">
+            FIND  |  CONNECT  |  SOURCE  |  AT SEA. WORLDWIDE.
+          </text>
+        </svg>
+
+        <div class="flex flex-wrap gap-5 text-xs font-semibold text-slate-600">
+          <a href="mailto:growth@marinestockhub.com" class="hover:text-ocean-900">growth@marinestockhub.com</a>
+          <span>•</span>
+          <a href="https://marinestockhub.com" target="_blank" rel="noopener" class="hover:text-ocean-900">marinestockhub.com</a>
+          <span>•</span>
+          <a href="https://wa.me/918652553552" target="_blank" rel="noopener" class="hover:text-ocean-900">+91 86525 53552</a>
+        </div>
+      </div>
+
+      <!-- Exact Product Scope Note -->
+      <div class="pt-6 border-t border-slate-200 text-xs text-slate-500 leading-relaxed">
+        Product scope note: Some vessel-data, procurement and finance/insurance services may be partner-led, in development or subject to release scope. Confirm current availability and terms with MarineStockHub.
+      </div>
+
+    </div>
+  </footer>
+
+  <!-- Interactive Demo Booking Modal -->
+  <div id="demo-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-ocean-950/75 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 sm:p-8 shadow-luxury-dark border border-slate-200 relative">
+      <button onclick="closeDemoModal()" class="absolute top-5 right-5 p-2 rounded-lg text-slate-400 hover:text-ocean-900 hover:bg-slate-100" aria-label="Close modal">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+
+      <span class="text-xs font-bold tracking-widest uppercase text-amber-600">BOOK THE DEMO</span>
+      <h3 class="font-display font-extrabold text-2xl text-ocean-900 mt-1">Connect with MarineStockHub</h3>
+      <p class="text-xs text-slate-600 mt-1 mb-5">
+        Prepare a direct demo enquiry via Email or WhatsApp to <strong class="text-ocean-900">growth@marinestockhub.com</strong> / <strong class="text-ocean-900">+91 86525 53552</strong>.
+      </p>
+
+      <form onsubmit="submitDemoRequest(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">I am a</label>
+          <select id="demo-role" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium text-ocean-900 focus:outline-none focus:border-ocean-600">
+            <option value="Buyer (Shipowner / Ship Manager / Technical / Purchasing)">Buyer (Shipowner / Ship Manager / Technical / Purchasing)</option>
+            <option value="Seller (Supplier / Trader / Distributor / Ship Chandler / OEM)">Seller (Supplier / Trader / Distributor / Ship Chandler / OEM)</option>
+          </select>
+        </div>
+
+        <div class="grid sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Your Name</label>
+            <input type="text" id="demo-name" required placeholder="Capt. / Chief Eng. / Name" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-ocean-900 focus:outline-none focus:border-ocean-600">
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Company / Fleet</label>
+            <input type="text" id="demo-company" required placeholder="Company Name" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-ocean-900 focus:outline-none focus:border-ocean-600">
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Requirement or Stock Focus</label>
+          <textarea id="demo-notes" rows="3" placeholder="e.g. PMS equipment export onboarding, Engine Room spares, or Supplier stock listing..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-ocean-900 focus:outline-none focus:border-ocean-600"></textarea>
+        </div>
+
+        <div class="grid sm:grid-cols-2 gap-3 pt-2">
+          <button type="submit" class="w-full bg-ocean-900 hover:bg-ocean-800 text-white font-display font-bold text-xs uppercase tracking-wider py-3.5 px-4 rounded-xl transition-all">
+            Send via Email
+          </button>
+          <button type="button" onclick="sendDemoWhatsApp()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-display font-bold text-xs uppercase tracking-wider py-3.5 px-4 rounded-xl transition-all">
+            Send via WhatsApp
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Interactive Application Logic -->
+  <script>
+    // 1. 6-Step Connected Journey Data (Exact Brochure Content)
+    const journeySteps = [
+      {
+        num: '01',
+        title: 'IDENTIFY',
+        short: 'Define equipment, spare or service need.',
+        buyerAction: 'Define equipment type, make, model, and serial/part number—or start directly from a PMS Excel export.',
+        sellerAction: 'Organise company profile and core marine equipment categories so relevant requirements match accurately.',
+        outcome: 'Clear technical baseline before any enquiry leaves the desk.'
+      },
+      {
+        num: '02',
+        title: 'DISCOVER',
+        short: 'Explore relevant supplier listings.',
+        buyerAction: 'Browse structured supplier stock listings across global ports and warehouses without sifting through scattered PDFs.',
+        sellerAction: 'Present structured inventory with item identity, stock details, warehouse/port location, and supporting evidence.',
+        outcome: 'Immediate visibility into who holds potential stock.'
+      },
+      {
+        num: '03',
+        title: 'CONNECT',
+        short: 'Enquire with potential sources.',
+        buyerAction: 'Send focused availability enquiries directly to potential stock sources instead of blind mass-emailing.',
+        sellerAction: 'Receive structured buyer discovery enquiries in one place rather than fragmented across calls and chat apps.',
+        outcome: 'Direct connection between vessel requirement and stock holder.'
+      },
+      {
+        num: '04',
+        title: 'EVALUATE',
+        short: 'Discuss fit, condition and availability.',
+        buyerAction: 'Verify technical fit, part condition (new, reconditioned, surplus), photographs, and specifications.',
+        sellerAction: 'Confirm real-time quantity, availability status, and technical documentation directly with the buyer.',
+        outcome: 'Availability-first clarity before commercial negotiation.'
+      },
+      {
+        num: '05',
+        title: 'FULFIL',
+        short: 'Agree commercial and delivery steps.',
+        buyerAction: 'Agree direct commercial terms, packing, dispatch, courier/freight, customs, delivery timelines, and receipt inspection.',
+        sellerAction: 'Provide direct quotation and coordinate dispatch and port/warehouse handover terms with the buyer.',
+        outcome: 'Transparent commercial and logistics alignment.'
+      },
+      {
+        num: '06',
+        title: 'SUPPORT',
+        short: 'Explore wider vessel and partner services.',
+        buyerAction: 'Leverage Vessel Information organization and Marine Purchase Assist for structured repeat sourcing.',
+        sellerAction: 'Explore partner-led Invoice Financing and Trade Credit Insurance options (subject to partner eligibility and approval).',
+        outcome: 'Long-term operational structure across the marine supply chain.'
+      }
+    ];
+
+    let activeStepIndex = 0;
+
+    function renderJourneySteps() {
+      const grid = document.getElementById('journey-steps-grid');
+      const detail = document.getElementById('journey-detail-panel');
+      if (!grid || !detail) return;
+
+      grid.innerHTML = journeySteps.map((step, idx) => {
+        const isActive = idx === activeStepIndex;
+        return `
+          <button onclick="setActiveStep(${idx})" class="text-left p-4 rounded-2xl border transition-all duration-200 ${
+            isActive 
+              ? 'bg-ocean-900 text-white border-ocean-900 shadow-luxury transform -translate-y-1' 
+              : 'bg-white text-ocean-900 border-slate-200 hover:border-amber-500'
+          }">
+            <div class="flex items-center justify-between mb-2">
+              <span class="font-display font-extrabold text-sm ${isActive ? 'text-amber-400' : 'text-amber-600'}">${step.num}</span>
+              <span class="w-2 h-2 rounded-full ${isActive ? 'bg-amber-400' : 'bg-slate-300'}"></span>
+            </div>
+            <h3 class="font-display font-bold text-sm tracking-wide">${step.title}</h3>
+            <p class="text-xs mt-1.5 leading-relaxed ${isActive ? 'text-slate-300' : 'text-slate-600'}">${step.short}</p>
+          </button>
+        `;
+      }).join('');
+
+      const current = journeySteps[activeStepIndex];
+      detail.innerHTML = `
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
+          <div class="flex items-center gap-3.5">
+            <span class="px-3.5 py-1.5 rounded-xl bg-amber-500 text-white font-display font-extrabold text-sm">${current.num}</span>
+            <div>
+              <h3 class="font-display font-extrabold text-xl text-ocean-900">${current.title}</h3>
+              <p class="text-sm text-slate-600">${current.short}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="setActiveStep(${(activeStepIndex - 1 + journeySteps.length) % journeySteps.length})" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:text-ocean-900 hover:bg-slate-50">← Prev</button>
+            <button onclick="setActiveStep(${(activeStepIndex + 1) % journeySteps.length})" class="px-3 py-1.5 rounded-lg bg-ocean-900 text-white text-xs font-bold hover:bg-ocean-800">Next Step →</button>
+          </div>
+        </div>
+        <div class="grid md:grid-cols-3 gap-6 pt-6 text-sm">
+          <div class="p-4 rounded-xl bg-pearl border border-slate-200">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-600 block mb-1">BUYER FOCUS</span>
+            <p class="text-slate-700 leading-relaxed">${current.buyerAction}</p>
+          </div>
+          <div class="p-4 rounded-xl bg-pearl border border-slate-200">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-ocean-600 block mb-1">SELLER FOCUS</span>
+            <p class="text-slate-700 leading-relaxed">${current.sellerAction}</p>
+          </div>
+          <div class="p-4 rounded-xl bg-ocean-900 text-white">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400 block mb-1">CONNECTED OUTCOME</span>
+            <p class="text-slate-200 leading-relaxed">${current.outcome}</p>
+          </div>
+        </div>
+      `;
+    }
+
+    function setActiveStep(idx) {
+      activeStepIndex = idx;
+      renderJourneySteps();
+    }
+
+    // 2. Role Switcher (Buyer vs Seller)
+    function switchRole(role) {
+      const buyerTab = document.getElementById('tab-buyer');
+      const sellerTab = document.getElementById('tab-seller');
+      const buyerView = document.getElementById('view-buyer');
+      const sellerView = document.getElementById('view-seller');
+
+      if (role === 'buyer') {
+        buyerTab.className = 'px-5 py-2.5 rounded-lg font-display font-bold text-sm transition-all bg-ocean-900 text-white shadow-sm';
+        sellerTab.className = 'px-5 py-2.5 rounded-lg font-display font-bold text-sm transition-all text-slate-600 hover:text-ocean-900';
+        buyerView.classList.remove('hidden');
+        sellerView.classList.add('hidden');
+      } else {
+        sellerTab.className = 'px-5 py-2.5 rounded-lg font-display font-bold text-sm transition-all bg-ocean-900 text-white shadow-sm';
+        buyerTab.className = 'px-5 py-2.5 rounded-lg font-display font-bold text-sm transition-all text-slate-600 hover:text-ocean-900';
+        sellerView.classList.remove('hidden');
+        buyerView.classList.add('hidden');
+      }
+    }
+
+    function selectRoleAndScroll(role) {
+      switchRole(role);
+      const target = document.getElementById('playbooks');
+      if (target) target.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    // 3. Interactive Buyer & Seller Readiness Meters
+    function updateReadiness(type) {
+      const list = document.getElementById(`${type}-checklist`);
+      const inputs = list.querySelectorAll('input[type="checkbox"]');
+      const checked = Array.from(inputs).filter(i => i.checked).length;
+      const pct = Math.round((checked / inputs.length) * 100);
+
+      document.getElementById(`${type}-progress-bar`).style.width = `${pct}%`;
+      const badge = document.getElementById(`${type}-score-badge`);
+      const note = document.getElementById(`${type}-status-note`);
+
+      if (type === 'buyer') {
+        badge.textContent = `${pct}% Ready`;
+        if (pct === 100) {
+          note.textContent = 'Optimal readiness: Complete equipment list + PMS export + port window enables rapid supplier verification.';
+        } else if (pct >= 60) {
+          note.textContent = 'Good baseline: Make, model, and part number allow direct supplier stock matching.';
+        } else {
+          note.textContent = 'Add equipment make, model, or part number to reduce back-and-forth verification.';
+        }
+      } else {
+        badge.textContent = `${pct}% Strong`;
+        if (pct === 100) {
+          note.textContent = 'Maximum discoverability: Full identity, stock status, port location, and visual evidence ready for buyers.';
+        } else if (pct >= 75) {
+          note.textContent = 'Tip: Adding photographs, specifications, and documents raises buyer confidence to 100%.';
+        } else {
+          note.textContent = 'Include item identity, stock quantity/condition, and port location for higher buyer enquiry conversion.';
+        }
+      }
+    }
+
+    // 4. Interactive Department Filter
+    function filterDepartments(category) {
+      const buttons = document.querySelectorAll('.dept-btn');
+      buttons.forEach(btn => {
+        if (btn.dataset.dept === category) {
+          btn.className = 'dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-ocean-900 text-white shadow-sm transition-all';
+        } else {
+          btn.className = 'dept-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-700 border border-slate-200 hover:border-ocean-600 transition-all';
+        }
+      });
+
+      const cards = document.querySelectorAll('.dept-card');
+      cards.forEach(card => {
+        if (category === 'all' || card.dataset.category === category) {
+          card.classList.remove('hidden');
+        } else {
+          card.classList.add('hidden');
+        }
+      });
+    }
+
+    // 5. Clipboard Copy & Toast Notification
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      const msgEl = document.getElementById('toast-message');
+      msgEl.textContent = message;
+      toast.classList.remove('translate-y-24', 'opacity-0');
+      setTimeout(() => {
+        toast.classList.add('translate-y-24', 'opacity-0');
+      }, 3000);
+    }
+
+    function copyText(text, label) {
+      const tempInput = document.createElement('textarea');
+      tempInput.value = text;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      try {
+        document.execCommand('copy');
+        showToast(label || `Copied: ${text}`);
+      } catch (err) {
+        showToast(`Contact: ${text}`);
+      }
+      document.body.removeChild(tempInput);
+    }
+
+    // 6. Demo Modal Handlers
+    function openDemoModal() {
+      const modal = document.getElementById('demo-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeDemoModal() {
+      const modal = document.getElementById('demo-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function submitDemoRequest(e) {
+      e.preventDefault();
+      const role = document.getElementById('demo-role').value;
+      const name = document.getElementById('demo-name').value;
+      const company = document.getElementById('demo-company').value;
+      const notes = document.getElementById('demo-notes').value;
+
+      const subject = encodeURIComponent(`MarineStockHub Demo Request - ${company}`);
+      const body = encodeURIComponent(
+        `Hello MarineStockHub Team,\n\n` +
+        `Name: ${name}\n` +
+        `Company: ${company}\n` +
+        `Profile: ${role}\n` +
+        `Focus / Notes: ${notes || 'Requesting a platform walkthrough'}\n\n` +
+        `Best regards,\n${name}`
+      );
+      window.location.href = `mailto:growth@marinestockhub.com?subject=${subject}&body=${body}`;
+      closeDemoModal();
+      showToast('Opening email client to growth@marinestockhub.com');
+    }
+
+    function sendDemoWhatsApp() {
+      const role = document.getElementById('demo-role').value;
+      const name = document.getElementById('demo-name').value || 'Prospective Partner';
+      const company = document.getElementById('demo-company').value || 'Maritime Organization';
+      const notes = document.getElementById('demo-notes').value || 'Requesting a platform demo';
+
+      const text = encodeURIComponent(
+        `Hello MarineStockHub, I would like to book a demo.\n` +
+        `Name: ${name}\nCompany: ${company}\nRole: ${role}\nNotes: ${notes}`
+      );
+      window.open(`https://wa.me/918652553552?text=${text}`, '_blank', 'noopener');
+      closeDemoModal();
+    }
+
+    // Initialize on load
+    document.addEventListener('DOMContentLoaded', () => {
+      renderJourneySteps();
+    });
+  </script>
+</body>
+</html>

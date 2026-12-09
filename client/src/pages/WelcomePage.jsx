@@ -1,7 +1,10 @@
-import { Link, Navigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import InstallPrompt from '../components/InstallPrompt';
 
+// The landing page is the client's interactive brochure (public/brochure.html).
+// It is framed rather than ported into React because it ships its own Tailwind
+// (CDN) build, which would otherwise restyle the whole app.
 export default function WelcomePage() {
   const { user, loading } = useAuth();
 
@@ -19,33 +22,23 @@ export default function WelcomePage() {
   }
 
   return (
-    <div className="hero-section">
-      <video autoPlay loop muted playsInline className="bg-video">
-        <source src="C:\Users\kunal\Ocean-main\vid.mp4" type="video/mp4" />
-      </video>
-
-      <img
-        src="/transparent_logo.png"
-        alt="MarineStockHub"
-        className="hero-logo-img"
+    <>
+      <iframe
+        src="/brochure.html"
+        title="MarineStockHub"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          border: 'none',
+          zIndex: 10,
+          background: '#fff',
+        }}
       />
-
-      <h1 className="hero-title">
-        <span className="hero-title-welcome">Welcome To</span>
-        <span className="hero-title-gradient">MarineStockHub</span>
-      </h1>
-
-      <p className="hero-subtitle">
-        Your trusted marketplace for premium marine spare parts and equipment. Connect with verified global sellers instantly.
-      </p>
-
-      <div className="hero-cta">
-        <Link to="/login" className="btn btn-primary btn-lg" style={{ borderRadius: 'var(--radius-full)' }}>
-          Enter MarineStockHub →
-        </Link>
+      <div style={{ position: 'fixed', left: '50%', bottom: '1rem', transform: 'translateX(-50%)', zIndex: 20 }}>
+        <InstallPrompt />
       </div>
-
-      <InstallPrompt />
-    </div>
+    </>
   );
 }
