@@ -6,6 +6,8 @@ import Navbar from '../components/Navbar';
 import { LineChart, BarChart, RankBars, SERIES } from '../components/MgmtCharts';
 import { DataTable, StatusPill, termsColumn, termsFields, termsLogColumns, fmtDate, fmtDateTime, fmtNum, fmtCompact, fmtPct, timeAgo, greeting, delta } from '../components/MgmtUI';
 import SecondaryEmailField from '../components/SecondaryEmailField';
+import ApprovalQueue from '../components/ApprovalQueue';
+import InactiveSellers from '../components/InactiveSellers';
 import AdminResellers from '../components/AdminResellers';
 import './ManagementDashboard.css';
 
@@ -61,6 +63,9 @@ export default function AdminDashboard() {
   const [inquiries, setInquiries] = useState([]);
   const [users, setUsers] = useState([]);
   const [termsLog, setTermsLog] = useState([]);
+  const [pendingSellers, setPendingSellers] = useState([]);
+  const [pendingBuyers, setPendingBuyers] = useState([]);
+  const [reactivationRequests, setReactivationRequests] = useState(0);
   const [drawer, setDrawer] = useState(null); // { kind: 'buyer' | 'seller', id }
 
   const authH = useMemo(() => ({ headers: { Authorization: `Bearer ${token}` } }), [token]);
@@ -68,7 +73,7 @@ export default function AdminDashboard() {
   const fetchAll = useCallback(async (quiet = false) => {
     quiet ? setRefreshing(true) : setLoading(true);
     try {
-      const [ov, pi, b, s, fp, inq, u, tl] = await Promise.all([
+      const [ov, pi, b, s, fp, inq, u, tl, ps, pb] = await Promise.all([
         axios.get(`${API}/admin/overview`, authH),
         axios.get(`${API}/admin/parts-intelligence`, authH),
         axios.get(`${API}/admin/buyers`, authH),
@@ -77,6 +82,8 @@ export default function AdminDashboard() {
         axios.get(`${API}/admin/inquiries`, authH),
         axios.get(`${API}/admin/users`, authH),
         axios.get(`${API}/management/terms-acceptances`, authH),
+        axios.get(`${API}/management/pending-sellers`, authH),
+        axios.get(`${API}/management/pending-buyers`, authH),
       ]);
       // If the API isn't reachable, the host may answer with index.html (a string) instead of JSON.
       // Rendering that would crash the page into a blank screen, so fail loudly instead.
@@ -92,6 +99,8 @@ export default function AdminDashboard() {
       setInquiries(list(inq.data));
       setUsers(list(u.data));
       setTermsLog(list(tl.data));
+      setPendingSellers(list(ps.data));
+      setPendingBuyers(list(pb.data));
       setLastUpdated(new Date());
     } catch (err) {
       console.error('Failed to fetch admin data:', err);
@@ -104,7 +113,7 @@ export default function AdminDashboard() {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  const pendingCount = buyers.filter(b => b.status === 'pending').length + sellers.filter(s => s.status === 'pending').length;
+  const pendingCount = pendingSellers.length + pendingBuyers.length;
 
   // ─── Column definitions ────────────────────────────────────────────────────────
   const buyerColumns = [
@@ -182,9 +191,11 @@ export default function AdminDashboard() {
 
   const nav = [
     { id: 'overview',     label: 'Overview' },
+    { id: 'approvals',    label: 'Approvals',     badge: pendingCount },
     { id: 'intelligence', label: 'Parts Intelligence' },
     { id: 'buyers',       label: 'Buyers',        count: buyers.length },
     { id: 'sellers',      label: 'Sellers',       count: sellers.length },
+    { id: 'inactive',     label: 'Inactive Sellers', badge: reactivationRequests },
     { id: 'resellers',    label: 'Resellers & Wallets', count: users.filter(u => u.role === 'reseller').length },
     { id: 'fleet',        label: 'Fleet Registry', count: fleetParts.length },
     { id: 'inquiries',    label: 'Inquiries',     count: inquiries.length },
@@ -194,6 +205,8 @@ export default function AdminDashboard() {
 
   const subtitles = {
     overview: 'Complete view of marketplace accounts, fleets, supply and demand.',
+    approvals: 'Review every new buyer, reseller and seller before they can access the marketplace.',
+    inactive: 'Frozen sellers and sellers in their inactivity warning period. Reactivate accounts here.',
     intelligence: 'What buyers have on their vessels, what they are asking for, and where supply falls short.',
     buyers: 'Every buyer with full contact details, fleet size and purchasing activity. Click a row for the full profile.',
     sellers: 'Every seller with contact details, inventory and inquiry performance. Click a row for listings.',
@@ -225,7 +238,7 @@ export default function AdminDashboard() {
 
   const kpis = [
     { label: 'Total accounts', value: fmtNum(users.length), sub: `${fmtNum(buyers.length)} buyers · ${fmtNum(sellers.length)} sellers`, delta: signupDelta },
-    { label: 'Pending approval', value: fmtNum(pendingCount), sub: 'Buyers & sellers awaiting review', tone: pendingCount ? 'warn' : null },
+    { label: 'Pending approval', value: fmtNum(pendingCount), sub: 'Buyers & sellers awaiting review', tone: pendingCount ? 'warn' : null, action: pendingCount ? () => setSection('approvals') : null },
     { label: 'Vessels registered', value: fmtNum(sm.ships), sub: `${fmtNum(sm.buyers_with_fleet)} buyers with a fleet` },
     { label: 'Parts on fleets', value: fmtNum(sm.parts), sub: `${fmtNum(sm.equipment_types)} equipment types`, action: () => setSection('fleet') },
     { label: 'Catalogue', value: fmtNum(ov.catalog?.products), sub: `${fmtCompact(ov.catalog?.units)} units · $${fmtCompact(ov.catalog?.inventoryValue)} value` },
@@ -280,6 +293,7 @@ export default function AdminDashboard() {
               <button key={n.id} className={`mg-nav ${section === n.id ? 'active' : ''}`} onClick={() => setSection(n.id)}>
                 
                 <span>{n.label}</span>
+                {n.badge > 0 && <span className="mg-nav-badge">{n.badge}</span>}
                 {n.count !== undefined && <span className="mg-nav-count">{fmtNum(n.count)}</span>}
               </button>
             ))}
@@ -307,8 +321,8 @@ export default function AdminDashboard() {
             <>
               {pendingCount > 0 && (
                 <div className="mg-alert">
-                  <div><strong>{pendingCount} account{pendingCount > 1 ? 's' : ''} awaiting approval.</strong><span> Open a buyer or seller to approve or reject, or use the Pending filter.</span></div>
-                  <button className="mg-btn mg-btn-primary" onClick={() => setSection(buyers.some(b => b.status === 'pending') ? 'buyers' : 'sellers')}>Review</button>
+                  <div><strong>{pendingCount} account{pendingCount > 1 ? 's' : ''} awaiting approval.</strong><span> Approve or reject them from the Approvals queue.</span></div>
+                  <button className="mg-btn mg-btn-primary" onClick={() => setSection('approvals')}>Review</button>
                 </div>
               )}
 
@@ -465,6 +479,21 @@ export default function AdminDashboard() {
               </section>
             </>
           )}
+
+          {section === 'approvals' && (
+            <ApprovalQueue
+              pendingSellers={pendingSellers}
+              pendingBuyers={pendingBuyers}
+              authH={authH}
+              onOpen={(item) => setDrawer({ kind: item.kind, id: item.id })}
+              onChanged={() => fetchAll(true)}
+            />
+          )}
+
+          {/* Kept mounted so the sidebar badge shows pending reactivation requests */}
+          <div style={{ display: section === 'inactive' ? 'block' : 'none' }}>
+            <InactiveSellers authH={authH} onCountChange={setReactivationRequests} />
+          </div>
 
           {section === 'buyers' && (
             <DataTable rows={buyers} columns={buyerColumns} searchKeys={['username', 'email', 'phone', 'country', 'imo_number', 'ship_name']}

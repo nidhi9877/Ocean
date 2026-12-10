@@ -6,11 +6,11 @@ import Navbar from '../components/Navbar';
 import { LineChart, BarChart, RankBars, Sparkline, SERIES } from '../components/MgmtCharts';
 import { DataTable, StatusPill, termsColumn, termsFields, termsLogColumns, STATUS_META, fmtDate, fmtDateTime, fmtNum, fmtCompact, fmtPct, hoursSince, timeAgo, greeting, delta } from '../components/MgmtUI';
 import SecondaryEmailField from '../components/SecondaryEmailField';
+import ApprovalQueue, { APPROVAL_SLA_HOURS, buildApprovalQueue, reviewAccount } from '../components/ApprovalQueue';
 import InactiveSellers from '../components/InactiveSellers';
 import './ManagementDashboard.css';
 
 const API = '/api';
-const APPROVAL_SLA_HOURS = 24;
 
 // ─── Main page ───────────────────────────────────────────────────────────────────
 export default function ManagementDashboard() {
@@ -31,9 +31,6 @@ export default function ManagementDashboard() {
   const [reactivationRequests, setReactivationRequests] = useState(0);
 
   const [drawer, setDrawer] = useState(null); // { kind: 'seller' | 'buyer', record }
-  const [queueFilter, setQueueFilter] = useState('all');
-  const [queueQuery, setQueueQuery] = useState('');
-  const [selected, setSelected] = useState(new Set());
 
   const authH = useMemo(() => ({ headers: { Authorization: `Bearer ${token}` } }), [token]);
 
@@ -69,61 +66,23 @@ export default function ManagementDashboard() {
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
   // Approval queue — buyers and sellers in one list, oldest request first (FIFO review)
-  const queue = useMemo(() => [
-    ...pendingSellers.map(s => ({ key: `seller:${s.id}`, kind: 'seller', id: s.id, name: s.company_name, username: s.username, email: s.email, phone: s.phone, country: s.country, created_at: s.created_at, detail: s.description, record: s })),
-    ...pendingBuyers.map(b => ({ key: `buyer:${b.id}`, kind: 'buyer', id: b.id, name: b.username, username: b.username, email: b.email, phone: b.phone, country: b.country, created_at: b.created_at, detail: null, record: b })),
-  ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)), [pendingSellers, pendingBuyers]);
-
-  const visibleQueue = useMemo(() => {
-    const q = queueQuery.trim().toLowerCase();
-    return queue.filter(item =>
-      (queueFilter === 'all' || item.kind === queueFilter) &&
-      (!q || [item.name, item.username, item.email, item.country].some(v => String(v ?? '').toLowerCase().includes(q)))
-    );
-  }, [queue, queueFilter, queueQuery]);
+  const queue = useMemo(() => buildApprovalQueue(pendingSellers, pendingBuyers), [pendingSellers, pendingBuyers]);
 
   const overdueCount = queue.filter(i => hoursSince(i.created_at) > APPROVAL_SLA_HOURS).length;
 
   // ─── Actions ───────────────────────────────────────────────────────────────────
-  const review = async (kind, id, decision, { silent = false } = {}) => {
-    const key = `${kind}:${id}`;
-    setBusy(prev => new Set(prev).add(key));
-    try {
-      await axios.put(`${API}/management/${kind === 'seller' ? 'sellers' : 'buyers'}/${id}/${decision}`, {}, authH);
-      if (!silent) toast.success(`${kind === 'seller' ? 'Seller' : 'Buyer'} ${decision === 'approve' ? 'approved' : 'rejected'} — notification email sent.`);
-      return true;
-    } catch (err) {
-      if (!silent) toast.error(err.response?.data?.error || `Failed to ${decision} ${kind}.`);
-      return false;
-    } finally {
-      setBusy(prev => { const n = new Set(prev); n.delete(key); return n; });
-    }
-  };
-
+  // Decisions made from the account drawer (the queue handles its own)
   const reviewOne = async (kind, id, decision, confirmText) => {
     if (confirmText && !window.confirm(confirmText)) return;
-    if (await review(kind, id, decision)) {
-      setSelected(prev => { const n = new Set(prev); n.delete(`${kind}:${id}`); return n; });
+    const key = `${kind}:${id}`;
+    setBusy(prev => new Set(prev).add(key));
+    const ok = await reviewAccount({ kind, id, decision, authH });
+    setBusy(prev => { const n = new Set(prev); n.delete(key); return n; });
+    if (ok) {
       setDrawer(null);
       fetchAll(true);
     }
   };
-
-  const reviewBulk = async (decision) => {
-    const items = visibleQueue.filter(i => selected.has(i.key));
-    if (items.length === 0) return;
-    if (!window.confirm(`${decision === 'approve' ? 'Approve' : 'Reject'} ${items.length} selected account${items.length > 1 ? 's' : ''}?`)) return;
-    const results = await Promise.all(items.map(i => review(i.kind, i.id, decision, { silent: true })));
-    const ok = results.filter(Boolean).length;
-    ok && toast.success(`${ok} account${ok > 1 ? 's' : ''} ${decision === 'approve' ? 'approved' : 'rejected'}.`);
-    ok < items.length && toast.error(`${items.length - ok} action${items.length - ok > 1 ? 's' : ''} failed.`);
-    setSelected(new Set());
-    fetchAll(true);
-  };
-
-  const toggleSelect = (key) => setSelected(prev => { const n = new Set(prev); n.has(key) ? n.delete(key) : n.add(key); return n; });
-  const allVisibleSelected = visibleQueue.length > 0 && visibleQueue.every(i => selected.has(i.key));
-  const toggleSelectAll = () => setSelected(allVisibleSelected ? new Set() : new Set(visibleQueue.map(i => i.key)));
 
   // ─── Column definitions ────────────────────────────────────────────────────────
   const sellerColumns = [
@@ -378,74 +337,13 @@ export default function ManagementDashboard() {
 
           {/* ══ APPROVALS ══ */}
           {section === 'approvals' && (
-            <div className="mg-card mg-table-card">
-              <div className="mg-toolbar">
-                <div className="mg-search">
-
-                  <input value={queueQuery} onChange={(e) => setQueueQuery(e.target.value)} placeholder="Search name, email, country…" aria-label="Search approval queue" />
-                </div>
-                <div className="mg-chips">
-                  {[['all', 'All', queue.length], ['seller', 'Sellers', pendingSellers.length], ['buyer', 'Buyers', pendingBuyers.length]].map(([id, label, count]) => (
-                    <button key={id} className={`mg-chip ${queueFilter === id ? 'active' : ''}`} onClick={() => { setQueueFilter(id); setSelected(new Set()); }}>
-                      {label}<span className="mg-chip-count">{count}</span>
-                    </button>
-                  ))}
-                </div>
-                {selected.size > 0 && (
-                  <div className="mg-bulk">
-                    <span>{selected.size} selected</span>
-                    <button className="mg-btn mg-btn-danger" onClick={() => reviewBulk('reject')}>Reject</button>
-                    <button className="mg-btn mg-btn-success" onClick={() => reviewBulk('approve')}>Approve</button>
-                  </div>
-                )}
-              </div>
-
-              {visibleQueue.length === 0 ? (
-                <div className="mg-empty-state">
-                  <div className="mg-empty-icon">✓</div>
-                  <h3>All caught up</h3>
-                  <p>No pending registrations to review right now.</p>
-                </div>
-              ) : (
-                <div className="mg-table-wrap">
-                  <table className="mg-table">
-                    <thead>
-                      <tr>
-                        <th style={{ width: 36 }}><input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} aria-label="Select all" /></th>
-                        <th>Applicant</th><th>Type</th><th>Contact</th><th>Country</th><th>Waiting</th><th style={{ textAlign: 'right' }}>Decision</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleQueue.map(item => {
-                        const overdue = hoursSince(item.created_at) > APPROVAL_SLA_HOURS;
-                        return (
-                          <tr key={item.key} className={selected.has(item.key) ? 'selected' : ''}>
-                            <td><input type="checkbox" checked={selected.has(item.key)} onChange={() => toggleSelect(item.key)} aria-label={`Select ${item.name}`} /></td>
-                            <td>
-                              <button className="mg-link mg-strong" onClick={() => setDrawer({ kind: item.kind, record: item.record })}>{item.name}</button>
-                              <div className="mg-sub">@{item.username}{item.detail ? ` · ${item.detail}` : ''}</div>
-                            </td>
-                            <td><span className={`mg-type mg-type-${item.kind}`}>{item.kind === 'seller' ? 'Seller' : item.record?.role === 'reseller' ? 'Reseller' : 'Buyer'}</span></td>
-                            <td><div>{item.email}</div><div className="mg-sub">{item.phone}</div></td>
-                            <td>{item.country || '—'}</td>
-                            <td>
-                              <div className={overdue ? 'mg-overdue' : ''}>{timeAgo(item.created_at)}</div>
-                              <div className="mg-sub">{fmtDateTime(item.created_at)}</div>
-                            </td>
-                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                              <button className="mg-btn mg-btn-danger" disabled={busy.has(item.key)} onClick={() => reviewOne(item.kind, item.id, 'reject', `Reject ${item.name}? They will be notified by email.`)}>Reject</button>
-                              <button className="mg-btn mg-btn-success" disabled={busy.has(item.key)} onClick={() => reviewOne(item.kind, item.id, 'approve')} style={{ marginLeft: 8 }}>
-                                {busy.has(item.key) ? '…' : 'Approve'}
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+            <ApprovalQueue
+              pendingSellers={pendingSellers}
+              pendingBuyers={pendingBuyers}
+              authH={authH}
+              onOpen={(item) => setDrawer({ kind: item.kind, record: item.record })}
+              onChanged={() => fetchAll(true)}
+            />
           )}
 
           {/* ══ DIRECTORIES ══ */}
