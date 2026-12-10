@@ -150,6 +150,10 @@ const PERSONAL_EMAIL_DOMAINS = new Set([
   'spam4.me'
 ]);
 
+// Free providers that hand out addresses under many country domains
+// (zoho.in, zohomail.eu, yahoo.co.id, gmail.co.uk ...): block every variant.
+const PERSONAL_PROVIDER_PATTERN = /^(gmail|googlemail|yahoo|ymail|zoho|zohomail)\.[a-z]{2,}(\.[a-z]{2,})?$/;
+
 /**
  * Validates if an email address belongs to a company / business domain
  * and rejects free / personal / disposable webmail domains.
@@ -176,7 +180,7 @@ export function validateCompanyEmail(email) {
 
   const domain = parts[1];
 
-  if (PERSONAL_EMAIL_DOMAINS.has(domain)) {
+  if (PERSONAL_EMAIL_DOMAINS.has(domain) || PERSONAL_PROVIDER_PATTERN.test(domain)) {
     return {
       isValid: false,
       error: `Personal email addresses (@${domain}) are not allowed. Please use your official corporate or company email address.`

@@ -13,6 +13,7 @@ export default function VendorRegister() {
   const [formData, setFormData] = useState({
     username: '',
     email: '',
+    secondaryEmail: '',
     phone: '',
     companyName: '',
     companyType: '',
@@ -41,6 +42,12 @@ export default function VendorRegister() {
 
     if (!formData.username || !formData.email || !formData.phone || !formData.companyName || !formData.companyType || !formData.address || !formData.country || !formData.password) {
       toast.error('Please fill in all required fields including country');
+      return;
+    }
+
+    const secondary = formData.secondaryEmail.trim().toLowerCase();
+    if (secondary && secondary === formData.email.trim().toLowerCase()) {
+      toast.error('Secondary email must be different from the primary email.');
       return;
     }
 
@@ -93,6 +100,7 @@ export default function VendorRegister() {
         password: formData.password,
         role: 'seller',
         email: formData.email.trim().toLowerCase(),
+        secondaryEmail: formData.secondaryEmail.trim().toLowerCase() || null,
         phone: formData.phone,
         companyName: formData.companyName,
         companyType: formData.companyType,
@@ -156,9 +164,14 @@ export default function VendorRegister() {
                   <input className="form-input" type="text" name="username" value={formData.username} onChange={handleChange} required />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Email</label>
+                  <label className="form-label">Primary Email</label>
                   <input className="form-input" type="email" name="email" value={formData.email} onChange={handleChange} required />
                 </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Secondary Email <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>(optional)</span></label>
+                <input className="form-input" type="email" name="secondaryEmail" value={formData.secondaryEmail} onChange={handleChange} placeholder="Also receives buyer enquiries" />
+                <small style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Buyer enquiries are sent to both emails. Verification codes and account emails go to the primary email only.</small>
               </div>
               <div className="form-row">
                 <div className="form-group">

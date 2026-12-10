@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import Navbar from '../components/Navbar';
 import { LineChart, BarChart, RankBars, SERIES } from '../components/MgmtCharts';
 import { DataTable, StatusPill, termsColumn, termsFields, termsLogColumns, fmtDate, fmtDateTime, fmtNum, fmtCompact, fmtPct, timeAgo, greeting, delta } from '../components/MgmtUI';
+import SecondaryEmailField from '../components/SecondaryEmailField';
 import AdminResellers from '../components/AdminResellers';
 import './ManagementDashboard.css';
 
@@ -124,7 +125,7 @@ export default function AdminDashboard() {
 
   const sellerColumns = [
     { key: 'company_name', label: 'Company', render: s => <div><div className="mg-strong">{s.company_name}</div><div className="mg-sub">@{s.username}</div></div> },
-    { key: 'contact_person', label: 'Contact', render: s => <div><div>{s.contact_person}</div><div className="mg-sub">{s.email}</div></div>, csv: s => `${s.contact_person} <${s.email}>` },
+    { key: 'contact_person', label: 'Contact', render: s => <div><div>{s.contact_person}</div><div className="mg-sub">{s.email}</div>{s.secondary_email && <div className="mg-sub">{s.secondary_email}</div>}</div>, csv: s => `${s.contact_person} <${s.email}>${s.secondary_email ? `, <${s.secondary_email}>` : ''}` },
     { key: 'phone', label: 'Phone', sortable: false },
     { key: 'country', label: 'Location', render: s => [s.city, s.country].filter(Boolean).join(', ') || '—' },
     { key: 'product_count', label: 'Listings', align: 'right', render: s => fmtNum(s.product_count) },
@@ -471,7 +472,7 @@ export default function AdminDashboard() {
           )}
 
           {section === 'sellers' && (
-            <DataTable rows={sellers} columns={sellerColumns} searchKeys={['company_name', 'username', 'contact_person', 'email', 'phone', 'country', 'city', 'address']}
+            <DataTable rows={sellers} columns={sellerColumns} searchKeys={['company_name', 'username', 'contact_person', 'email', 'secondary_email', 'phone', 'country', 'city', 'address']}
               statusOptions={['approved', 'pending', 'rejected']} onRowClick={(r) => setDrawer({ kind: 'seller', id: r.id })} exportName="sellers-full" />
           )}
 
@@ -571,7 +572,10 @@ function AdminDetailDrawer({ kind, id, authH, onClose, onChanged, onDeleted }) {
   const name = p ? (kind === 'seller' ? p.company_name : `@${p.username}`) : '…';
 
   const fields = !p ? [] : kind === 'seller'
-    ? [['Username', `@${p.username}`], ['Contact person', p.contact_person], ['Email', p.email], ['Email verified', p.email_verified_at ? fmtDateTime(p.email_verified_at) : 'No'],
+    ? [['Username', `@${p.username}`], ['Contact person', p.contact_person], ['Primary email', p.email],
+       ['Secondary email', <SecondaryEmailField sellerId={p.id} value={p.secondary_email} authH={authH}
+         onSaved={(email) => { setData(d => ({ ...d, profile: { ...d.profile, secondary_email: email } })); onChanged(); }} />],
+       ['Email verified', p.email_verified_at ? fmtDateTime(p.email_verified_at) : 'No'],
        ['Phone', p.phone], ['Address', p.address], ['City', p.city], ['Country', p.country], ['Company type', p.description],
        ['Payment mode', p.payment_mode], ['Registered', fmtDateTime(p.created_at)], ['Last reviewed', fmtDateTime(p.reviewed_at)], ['Last seen', p.last_seen ? fmtDateTime(p.last_seen) : 'Never'], ...termsFields(p)]
     : [['Username', `@${p.username}`], ['Email', p.email], ['Email verified', p.email_verified_at ? fmtDateTime(p.email_verified_at) : 'No'], ['Phone', p.phone],

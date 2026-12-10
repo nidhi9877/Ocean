@@ -113,7 +113,8 @@ export default function BuyerInquiries() {
 
   const handleSendEmail = (clientType) => {
     if (!selectedInquiry) return;
-    const to = selectedInquiry.provider_email || '';
+    // Enquiries go to the seller's primary and (if set) secondary email
+    const to = [selectedInquiry.provider_email, selectedInquiry.provider_secondary_email].filter(Boolean).join(',');
     const cc = emailData.cc ? emailData.cc.trim() : '';
     const bcc = emailData.bcc ? emailData.bcc.trim() : '';
     
@@ -332,7 +333,7 @@ export default function BuyerInquiries() {
                     background: 'transparent',
                     width: '100%'
                   }} 
-                  value={`${selectedInquiry.company_name} <${selectedInquiry.provider_email}>`} 
+                  value={`${selectedInquiry.company_name} <${selectedInquiry.provider_email}>${selectedInquiry.provider_secondary_email ? `, <${selectedInquiry.provider_secondary_email}>` : ''}`} 
                   disabled 
                 />
                 <div style={{ display: 'flex', gap: '8px', fontSize: '13px', color: '#5f6368', userSelect: 'none' }}>

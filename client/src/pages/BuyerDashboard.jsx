@@ -1103,7 +1103,8 @@ export default function BuyerDashboard() {
       const charged = inquiryRes.data?.charged;
       if (isReseller) walletRef.current?.refresh();
 
-      const to = selectedProduct.provider_email || '';
+      // Enquiries go to the seller's primary and (if set) secondary email
+      const to = [selectedProduct.provider_email, selectedProduct.provider_secondary_email].filter(Boolean).join(',');
       const cc = emailData.cc ? emailData.cc.trim() : '';
       const bcc = emailData.bcc ? emailData.bcc.trim() : '';
       
@@ -2178,7 +2179,7 @@ export default function BuyerDashboard() {
                     color: '#202124',
                     background: 'transparent'
                   }} 
-                  value={`${selectedProduct.company_name} <${selectedProduct.provider_email}>`} 
+                  value={`${selectedProduct.company_name} <${selectedProduct.provider_email}>${selectedProduct.provider_secondary_email ? `, <${selectedProduct.provider_secondary_email}>` : ''}`} 
                   disabled 
                 />
                 <div style={{ display: 'flex', gap: '8px', fontSize: '13px', color: '#5f6368', userSelect: 'none' }}>

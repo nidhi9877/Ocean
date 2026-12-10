@@ -195,6 +195,17 @@ router.post('/register', async (req, res) => {
       }
     }
 
+    // Optional secondary email for sellers — only used as an extra recipient of buyer enquiries
+    const secondaryEmail = isSeller ? normaliseEmail(req.body.secondaryEmail) : '';
+    if (secondaryEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(secondaryEmail)) {
+        return res.status(400).json({ error: 'Please enter a valid secondary email address.' });
+      }
+      if (secondaryEmail === email) {
+        return res.status(400).json({ error: 'Secondary email must be different from the primary email.' });
+      }
+    }
+
     // Email ownership must be proven with the code sent by /register/send-otp
     const otpCheck = await verifyRegistrationOtp(email, otp);
     if (!otpCheck.ok) {
@@ -231,8 +242,8 @@ router.post('/register', async (req, res) => {
       const { companyName, companyType, address, paymentMode, country: providerCountry } = req.body;
       const finalCountry = providerCountry || country || null;
       await sql`
-        INSERT INTO providers (user_id, company_name, contact_person, email, phone, address, description, payment_mode, country, status, email_verified_at)
-        VALUES (${user.id}, ${companyName || username}, ${username}, ${email}, ${phone}, ${address || 'Not specified'}, ${companyType || ''}, ${paymentMode || 'pre-payment'}, ${finalCountry}, 'pending', NOW())
+        INSERT INTO providers (user_id, company_name, contact_person, email, secondary_email, phone, address, description, payment_mode, country, status, email_verified_at)
+        VALUES (${user.id}, ${companyName || username}, ${username}, ${email}, ${secondaryEmail || null}, ${phone}, ${address || 'Not specified'}, ${companyType || ''}, ${paymentMode || 'pre-payment'}, ${finalCountry}, 'pending', NOW())
       `;
     }
 

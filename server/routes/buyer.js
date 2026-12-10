@@ -181,7 +181,7 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
         p.price as product_price,
         pr.id as provider_id,
         pr.company_name,
-        pr.email as provider_email
+        pr.email as provider_email, pr.secondary_email as provider_secondary_email
       FROM inquiries i
       LEFT JOIN products p ON i.product_id = p.id
       JOIN providers pr ON i.provider_id = pr.id
@@ -212,7 +212,7 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
         p.price as product_price,
         pr.id as provider_id,
         pr.company_name,
-        pr.email as provider_email
+        pr.email as provider_email, pr.secondary_email as provider_secondary_email
       FROM buyer_searches s
       JOIN products p ON s.product_id = p.id
       JOIN providers pr ON p.provider_id = pr.id
@@ -572,7 +572,7 @@ router.get('/ships/:shipId/market-availability', authenticateToken, async (req, 
 
     // Fetch all market products from approved providers with stock > 0
     const marketProducts = await sql`
-      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.phone as provider_phone
+      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, pr.phone as provider_phone
       FROM products p
       JOIN providers pr ON p.provider_id = pr.id
       WHERE pr.frozen_at IS NULL

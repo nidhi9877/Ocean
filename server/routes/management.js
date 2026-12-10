@@ -56,7 +56,7 @@ router.get('/pending-buyers', ...guard, async (req, res) => {
 router.get('/all-sellers', ...guard, async (req, res) => {
   try {
     const sellers = await sql`
-      SELECT p.id, p.company_name, p.contact_person, p.email, p.phone,
+      SELECT p.id, p.company_name, p.contact_person, p.email, p.secondary_email, p.phone,
              p.address, p.city, p.country, p.description, p.payment_mode,
              p.status, p.created_at, p.reviewed_at, u.username, terms.terms_version, terms.accepted_at AS terms_accepted_at, terms.ip_address AS terms_ip,
              (SELECT COUNT(*)::int FROM products pr WHERE pr.provider_id = p.id) AS product_count,
@@ -325,6 +325,28 @@ router.get('/frozen-sellers', ...guard, async (req, res) => {
   } catch (error) {
     console.error('Error fetching frozen sellers:', error);
     res.status(500).json({ error: 'Failed to fetch frozen sellers' });
+  }
+});
+
+// Set or clear a seller's secondary email. It only receives buyer enquiries —
+// OTPs, password resets and account notices always go to the primary email.
+router.put('/sellers/:id/secondary-email', ...guard, async (req, res) => {
+  try {
+    const value = typeof req.body.secondaryEmail === 'string' ? req.body.secondaryEmail.trim().toLowerCase() : '';
+    if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    const [seller] = await sql`SELECT email FROM providers WHERE id = ${req.params.id}`;
+    if (!seller) return res.status(404).json({ error: 'Seller not found' });
+    if (value && value === (seller.email || '').toLowerCase()) {
+      return res.status(400).json({ error: 'Secondary email must be different from the primary email.' });
+    }
+    await sql`UPDATE providers SET secondary_email = ${value || null} WHERE id = ${req.params.id}`;
+    console.log(`Seller #${req.params.id} secondary email ${value ? 'set' : 'cleared'} by @${req.user.username}`);
+    res.json({ secondary_email: value || null, message: value ? 'Secondary email saved.' : 'Secondary email removed.' });
+  } catch (error) {
+    console.error('Error updating secondary email:', error);
+    res.status(500).json({ error: 'Failed to update secondary email' });
   }
 });
 

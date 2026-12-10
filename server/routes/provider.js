@@ -281,7 +281,7 @@ router.get('/products/search', async (req, res) => {
     // Fuzzy search using pg_trgm similarity across multiple fields
     // Results are ranked by the best similarity score across all searched fields
     const products = await sql`
-      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode,
+      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode,
              GREATEST(p.updated_at, pr.inventory_verified_at) AS last_updated,
              GREATEST(
                COALESCE(similarity(LOWER(p.product_name), ${searchTerm}), 0),
@@ -333,7 +333,7 @@ router.get('/products/search', async (req, res) => {
 router.get('/products', async (req, res) => {
   try {
     const products = await sql`
-      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode, u.username as provider_username,
+      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode, u.username as provider_username,
              GREATEST(p.updated_at, pr.inventory_verified_at) AS last_updated
       FROM products p
       JOIN providers pr ON p.provider_id = pr.id

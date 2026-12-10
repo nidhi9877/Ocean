@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import Navbar from '../components/Navbar';
 import { LineChart, BarChart, RankBars, Sparkline, SERIES } from '../components/MgmtCharts';
 import { DataTable, StatusPill, termsColumn, termsFields, termsLogColumns, STATUS_META, fmtDate, fmtDateTime, fmtNum, fmtCompact, fmtPct, hoursSince, timeAgo, greeting, delta } from '../components/MgmtUI';
+import SecondaryEmailField from '../components/SecondaryEmailField';
 import InactiveSellers from '../components/InactiveSellers';
 import './ManagementDashboard.css';
 
@@ -127,7 +128,7 @@ export default function ManagementDashboard() {
   // ─── Column definitions ────────────────────────────────────────────────────────
   const sellerColumns = [
     { key: 'company_name', label: 'Company', render: s => <div><div className="mg-strong">{s.company_name}</div><div className="mg-sub">@{s.username}</div></div> },
-    { key: 'contact_person', label: 'Contact', render: s => <div><div>{s.contact_person}</div><div className="mg-sub">{s.email}</div></div>, csv: s => `${s.contact_person} <${s.email}>` },
+    { key: 'contact_person', label: 'Contact', render: s => <div><div>{s.contact_person}</div><div className="mg-sub">{s.email}</div>{s.secondary_email && <div className="mg-sub">{s.secondary_email}</div>}</div>, csv: s => `${s.contact_person} <${s.email}>${s.secondary_email ? `, <${s.secondary_email}>` : ''}` },
     { key: 'phone', label: 'Phone', sortable: false },
     { key: 'country', label: 'Country', render: s => [s.city, s.country].filter(Boolean).join(', ') || '—' },
     { key: 'product_count', label: 'Products', align: 'right', render: s => fmtNum(s.product_count) },
@@ -457,7 +458,7 @@ export default function ManagementDashboard() {
             <DataTable
               rows={sellers}
               columns={sellerColumns}
-              searchKeys={['company_name', 'username', 'contact_person', 'email', 'phone', 'country', 'city']}
+              searchKeys={['company_name', 'username', 'contact_person', 'email', 'secondary_email', 'phone', 'country', 'city']}
               statusOptions={['approved', 'pending', 'rejected']}
               onRowClick={(r) => setDrawer({ kind: 'seller', record: r })}
               exportName="sellers"
@@ -509,6 +510,13 @@ export default function ManagementDashboard() {
           kind={drawer.kind}
           record={drawer.record}
           busy={busy.has(`${drawer.kind}:${drawer.record.id}`)}
+          authH={authH}
+          onSecondaryEmailSaved={(email) => {
+            const id = drawer.record.id;
+            setSellers(prev => prev.map(s => s.id === id ? { ...s, secondary_email: email } : s));
+            setPendingSellers(prev => prev.map(s => s.id === id ? { ...s, secondary_email: email } : s));
+            setDrawer(d => d && { ...d, record: { ...d.record, secondary_email: email } });
+          }}
           onClose={() => setDrawer(null)}
           onDecision={(decision, confirmText) => reviewOne(drawer.kind, drawer.record.id, decision, confirmText)}
         />
@@ -517,7 +525,7 @@ export default function ManagementDashboard() {
   );
 }
 
-function AccountDrawer({ kind, record: r, busy, onClose, onDecision }) {
+function AccountDrawer({ kind, record: r, busy, authH, onSecondaryEmailSaved, onClose, onDecision }) {
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -527,7 +535,9 @@ function AccountDrawer({ kind, record: r, busy, onClose, onDecision }) {
   const name = kind === 'seller' ? r.company_name : `@${r.username}`;
   const fields = kind === 'seller'
     ? [
-        ['Username', `@${r.username}`], ['Contact person', r.contact_person], ['Email', r.email], ['Phone', r.phone],
+        ['Username', `@${r.username}`], ['Contact person', r.contact_person], ['Primary email', r.email],
+        ['Secondary email', <SecondaryEmailField sellerId={r.id} value={r.secondary_email} authH={authH} onSaved={onSecondaryEmailSaved} />],
+        ['Phone', r.phone],
         ['Company type', r.description], ['Address', r.address], ['City', r.city], ['Country', r.country],
         ['Payment mode', r.payment_mode], ['Products listed', r.product_count], ['Inquiries received', r.inquiry_count],
         ['Registered', fmtDateTime(r.created_at)], ['Last reviewed', fmtDateTime(r.reviewed_at)],
