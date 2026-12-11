@@ -70,3 +70,59 @@ export async function getFreezeStatus(userId) {
     inventoryVerifiedAt: p.inventory_verified_at,
   };
 }
+
+// Stock status checked on every seller login and dashboard load:
+// 1.1 First-time seller with zero uploaded stock -> redirect to upload page.
+// 1.2 Existing seller with >= 1 product (or inventory) not updated in the last 24h -> show update overlay.
+export async function getSellerStockStatus(userId) {
+  const [p] = await sql`
+    SELECT p.id, p.has_uploaded_stock, p.inventory_verified_at, COALESCE(u.login_count, 0)::int AS login_count
+    FROM providers p
+    JOIN users u ON u.id = p.user_id
+    WHERE p.user_id = ${userId}
+  `;
+  if (!p) return null;
+
+  const [counts] = await sql`
+    SELECT
+      COUNT(*)::int AS total_products,
+      COUNT(*) FILTER (
+        WHERE GREATEST(
+          COALESCE(updated_at, created_at),
+          COALESCE(${p.inventory_verified_at || null}::timestamptz, '-infinity'::timestamptz)
+        ) < NOW() - INTERVAL '1 day'
+      )::int AS outdated_products
+    FROM products
+    WHERE provider_id = ${p.id}
+  `;
+
+  const totalProducts = counts?.total_products || 0;
+  const outdatedProducts = counts?.outdated_products || 0;
+  const hasUploadedBefore = Boolean(p.has_uploaded_stock) || totalProducts > 0 || Boolean(p.inventory_verified_at);
+  const isFirstLogin = p.login_count <= 1;
+
+  // Only treat as a new seller needing initial upload if it's their first login AND they have never uploaded stock
+  if (!hasUploadedBefore && isFirstLogin) {
+    return {
+      needsInitialUpload: true,
+      needsStockUpdate: false,
+      totalProducts: 0,
+      outdatedProducts: 0,
+      hasUploadedStock: false,
+    };
+  }
+
+  const verifiedRecently = Boolean(
+    p.inventory_verified_at && new Date(p.inventory_verified_at).getTime() >= Date.now() - 86400000
+  );
+  const needsStockUpdate = totalProducts > 0 ? outdatedProducts > 0 : !verifiedRecently;
+
+  return {
+    needsInitialUpload: false,
+    needsStockUpdate,
+    totalProducts,
+    outdatedProducts,
+    hasUploadedStock: true,
+    inventoryVerifiedAt: p.inventory_verified_at,
+  };
+}

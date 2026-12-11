@@ -8,6 +8,7 @@ import { validateCompanyEmail } from '../utils/emailValidator.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { TERMS_VERSION, TERMS_CONTENT_HASH } from './legal.js';
 import { sendPasswordResetEmail, sendAccountStatusEmail, sendNewRegistrationAlert, sendRegistrationOtpEmail } from '../utils/email.js';
+import { getSellerStockStatus } from '../utils/sellerActivity.js';
 
 dotenv.config();
 
@@ -106,7 +107,13 @@ router.post('/register/send-otp', async (req, res) => {
       console.error('Registration OTP email failed:', mailError.message);
       // The code never reached the applicant — drop it so failed sends don't use up the hourly limit
       await sql`DELETE FROM email_otps WHERE id = ${otpRow.id}`.catch(() => {});
-      return res.status(502).json({ error: 'We could not send the verification email right now. Please try again in a few minutes or contact support.' });
+      const msg = String(mailError.message || '').toLowerCase();
+      const isResendSandbox = msg.includes('testing emails') || msg.includes('verify a domain') || msg.includes('domain is not verified');
+      return res.status(502).json({
+        error: isResendSandbox
+          ? 'Email delivery is blocked by Resend test mode (onboarding@resend.dev). Configure SMTP_* in server/.env or verify a sending domain in Resend.'
+          : 'We could not send the verification email right now. Please try again in a few minutes or contact support.'
+      });
     }
 
     res.json({ message: `A verification code has been sent to ${email}.`, expiresInMinutes: OTP_TTL_MINUTES });
@@ -377,10 +384,13 @@ router.post('/login', async (req, res) => {
       { expiresIn: '24h' }
     );
 
+    const stockStatus = isSeller ? await getSellerStockStatus(user.id).catch(() => null) : null;
+
     res.json({
       message: 'Login successful',
       token,
-      user: { id: user.id, username: user.username, role: effectiveRole }
+      user: { id: user.id, username: user.username, role: effectiveRole },
+      ...(stockStatus && { stockStatus }),
     });
   } catch (error) {
     console.error('Login error:', error);

@@ -3,7 +3,7 @@ import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { validateCompanyEmail } from '../utils/emailValidator.js';
 import jwt from 'jsonwebtoken';
-import { getFreezeStatus } from '../utils/sellerActivity.js';
+import { getFreezeStatus, getSellerStockStatus } from '../utils/sellerActivity.js';
 import { sendUnfreezeRequestAlert } from '../utils/email.js';
 
 const router = Router();
@@ -61,20 +61,38 @@ router.post('/unfreeze-request', authenticateToken, async (req, res) => {
   }
 });
 
-// "Update Inventory": the seller confirms their stock is current. Buyers and resellers
-// then see today's date as the inventory's Last Updated, and it counts as activity.
+// "Update Inventory" / "Update Stock Now": the seller confirms their stock is current.
+// Updates both inventory_verified_at and all product updated_at timestamps so every record is current.
 router.post('/inventory/confirm', authenticateToken, async (req, res) => {
   try {
     const rows = await sql`
       UPDATE providers SET inventory_verified_at = NOW(), inactivity_warned_at = NULL
       WHERE user_id = ${req.user.id}
-      RETURNING inventory_verified_at
+      RETURNING id, inventory_verified_at
     `;
     if (rows.length === 0) return res.status(404).json({ error: 'Seller profile not found' });
-    res.json({ message: 'Inventory marked as up to date.', inventoryVerifiedAt: rows[0].inventory_verified_at });
+    await sql`UPDATE products SET updated_at = NOW() WHERE provider_id = ${rows[0].id}`;
+    const stockStatus = await getSellerStockStatus(req.user.id);
+    res.json({
+      message: 'Stock updated successfully.',
+      inventoryVerifiedAt: rows[0].inventory_verified_at,
+      stockStatus,
+    });
   } catch (error) {
     console.error('Inventory confirm error:', error);
     res.status(500).json({ error: 'Failed to update inventory status' });
+  }
+});
+
+// Check seller stock upload & daily freshness status
+router.get('/stock-status', authenticateToken, async (req, res) => {
+  try {
+    const stockStatus = await getSellerStockStatus(req.user.id);
+    if (!stockStatus) return res.status(404).json({ error: 'Seller profile not found' });
+    res.json(stockStatus);
+  } catch (error) {
+    console.error('Stock status error:', error);
+    res.status(500).json({ error: 'Failed to check stock status' });
   }
 });
 
@@ -122,10 +140,12 @@ router.post('/register', authenticateToken, async (req, res) => {
     const providerId = providerResult[0].id;
 
     // Insert products if provided
+    let insertedAny = false;
     if (products && Array.isArray(products) && products.length > 0) {
       for (const product of products) {
         const qty = Number(product.quantity) || 0;
         if (qty > 0) {
+          insertedAny = true;
           await sql`
             INSERT INTO products (
               provider_id, product_name, category, brand, model_number, part_number, serial_number, manufactured_at, location, price, quantity, description, additional_info, media_link, equipment_condition, service_type, payment_mode, warranty
@@ -153,6 +173,10 @@ router.post('/register', authenticateToken, async (req, res) => {
           `;
         }
       }
+    }
+
+    if (insertedAny) {
+      await sql`UPDATE providers SET has_uploaded_stock = TRUE, inventory_verified_at = NOW() WHERE id = ${providerId}`;
     }
 
     // Update user role to seller
@@ -227,6 +251,15 @@ router.post('/bulk-products', authenticateToken, async (req, res) => {
       }
     }
 
+    if (insertedCount > 0) {
+      await sql`
+        UPDATE providers
+        SET has_uploaded_stock = TRUE,
+            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
+        WHERE id = ${providerId}
+      `;
+    }
+
     res.status(201).json({
       message: `Successfully added ${insertedCount} products.${skippedCount > 0 ? ` Skipped ${skippedCount} with zero/missing stock.` : ''}`,
       insertedCount,
@@ -256,7 +289,9 @@ router.get('/profile', authenticateToken, async (req, res) => {
       SELECT * FROM products WHERE provider_id = ${provider.id}
     `;
 
-    res.json({ seller: provider, provider, products });
+    const stockStatus = await getSellerStockStatus(req.user.id);
+
+    res.json({ seller: provider, provider, products, stockStatus });
   } catch (error) {
     console.error('Profile fetch error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -514,6 +549,15 @@ router.post('/products/bulk-update-service-type', authenticateToken, async (req,
     const providerId = existingProvider[0].id;
 
     await sql`UPDATE products SET service_type = ${serviceType}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${providerId}`;
+    if (products.some(p => !p.id || String(p.id).startsWith('temp_'))) {
+      await sql`
+        UPDATE providers
+        SET has_uploaded_stock = TRUE,
+            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
+        WHERE id = ${providerId}
+      `;
+    }
+
     res.json({ message: 'Products updated successfully' });
   } catch (error) {
     console.error('Bulk update error:', error);
@@ -533,6 +577,15 @@ router.post('/products/bulk-update-payment-mode', authenticateToken, async (req,
     const providerId = existingProvider[0].id;
 
     await sql`UPDATE products SET payment_mode = ${paymentMode}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${providerId}`;
+    if (products.some(p => !p.id || String(p.id).startsWith('temp_'))) {
+      await sql`
+        UPDATE providers
+        SET has_uploaded_stock = TRUE,
+            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
+        WHERE id = ${providerId}
+      `;
+    }
+
     res.json({ message: 'Products updated successfully' });
   } catch (error) {
     console.error('Bulk update payment mode error:', error);
@@ -552,6 +605,15 @@ router.post('/products/bulk-update-condition', authenticateToken, async (req, re
     const providerId = existingProvider[0].id;
 
     await sql`UPDATE products SET equipment_condition = ${condition}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${providerId}`;
+    if (products.some(p => !p.id || String(p.id).startsWith('temp_'))) {
+      await sql`
+        UPDATE providers
+        SET has_uploaded_stock = TRUE,
+            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
+        WHERE id = ${providerId}
+      `;
+    }
+
     res.json({ message: 'Products updated successfully' });
   } catch (error) {
     console.error('Bulk update condition error:', error);
@@ -644,6 +706,15 @@ router.post('/products/bulk-update', authenticateToken, async (req, res) => {
       }
     }
     
+    if (products.some(p => !p.id || String(p.id).startsWith('temp_'))) {
+      await sql`
+        UPDATE providers
+        SET has_uploaded_stock = TRUE,
+            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
+        WHERE id = ${providerId}
+      `;
+    }
+
     res.json({ message: 'Products updated successfully' });
   } catch (error) {
     console.error('Bulk update error:', error);

@@ -2,6 +2,8 @@ import { Resend } from 'resend';
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 
+// Load server/.env regardless of the directory node was started from
+dotenv.config({ path: new URL('../.env', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') });
 dotenv.config();
 
 // ─── Resend Client ──────────────────────────────────────────────────────────────
@@ -343,6 +345,217 @@ export async function sendInquiryEmail({
 
   console.log(`Inquiry email sent to ${vendorEmail} (Message ID: ${data?.id})`);
   return data;
+}
+
+
+// Builds the plain-text subject & body for one consolidated vendor email
+export function buildBulkInquiryDraft({
+  vendorName,
+  buyerName,
+  buyerEmail,
+  products,
+  deliveryPort,
+  deliveryRequirements,
+}) {
+  const productCount = products.length;
+  const textItems = products.map((p, idx) =>
+    `${idx + 1}. ${p.product_name || p.category || 'Product'} | Equipment: ${p.category || 'N/A'} | Brand: ${p.brand || 'N/A'} | Model: ${p.model_number || 'N/A'} | Part No: ${p.part_number || 'N/A'} | Condition: ${p.equipment_condition || 'New'}`
+  ).join('\n');
+
+  const subject = `Purchase Inquiry (${productCount} Item${productCount > 1 ? 's' : ''}) — MarineStockHub Marketplace`;
+  const text = `Dear ${vendorName},\n\nI am interested in purchasing the following ${productCount} listed product(s):\n\n${textItems}\n\nDelivery Details:\n- Destination Port: ${deliveryPort || 'N/A'}\n- ETA: ${deliveryRequirements?.eta || 'N/A'}\n- ETD: ${deliveryRequirements?.etd || 'N/A'}\n- Vessel Name: ${deliveryRequirements?.vessel_name || 'N/A'}\n- Minimum Quantity Required: ${deliveryRequirements?.quantity || '1'}\n\nPlease let me know availability and your price quote.\n\nBest regards,\n${buyerName}${buyerEmail ? ` (${buyerEmail})` : ''}`;
+
+  return { subject, text };
+}
+
+// ─── Consolidated Bulk Inquiry Email (one email per vendor) ─────────────────────
+// Combines all selected products belonging to the same vendor into a single HTML + text email.
+export async function sendBulkInquiryEmail({
+  vendorName,
+  vendorEmail,
+  buyerName,
+  buyerEmail,
+  products,
+  deliveryPort,
+  deliveryRequirements,
+  cc,
+  bcc,
+}) {
+  const currentYear = new Date().getFullYear();
+  const productCount = products.length;
+  const { subject, text } = buildBulkInquiryDraft({
+    vendorName,
+    buyerName,
+    buyerEmail,
+    products,
+    deliveryPort,
+    deliveryRequirements,
+  });
+
+  const productRowsHtml = products.map((p, idx) => `
+    <tr style="border-bottom:1px solid rgba(148,163,184,0.14);">
+      <td style="padding:10px 12px;font-size:13px;color:#94a3b8;vertical-align:top;">${idx + 1}</td>
+      <td style="padding:10px 12px;font-size:14px;color:#f1f5f9;font-weight:700;vertical-align:top;">
+        ${escapeHtml(p.product_name || p.category || 'Product')}
+        ${p.category ? `<div style="font-size:12px;font-weight:400;color:#94a3b8;margin-top:2px;">${escapeHtml(p.category)}</div>` : ''}
+      </td>
+      <td style="padding:10px 12px;font-size:13px;color:#e2e8f0;vertical-align:top;">
+        ${escapeHtml(p.brand || 'N/A')}${p.model_number ? ` / ${escapeHtml(p.model_number)}` : ''}
+      </td>
+      <td style="padding:10px 12px;font-size:13px;color:#e2e8f0;font-family:'Courier New',monospace;vertical-align:top;">
+        ${escapeHtml(p.part_number || 'N/A')}
+      </td>
+      <td style="padding:10px 12px;font-size:13px;color:#cbd5e1;vertical-align:top;">
+        ${escapeHtml(p.equipment_condition || 'New')}
+      </td>
+      <td style="padding:10px 12px;font-size:13px;color:#38bdf8;font-weight:700;text-align:center;vertical-align:top;">
+        ${Number(p.quantity) || 0}
+      </td>
+    </tr>
+  `).join('');
+
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Consolidated Purchase Inquiry from MarineStockHub</title>
+</head>
+<body style="margin:0;padding:0;background-color:#0f172a;font-family:'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#0f172a;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="660" cellpadding="0" cellspacing="0" style="background-color:#1e293b;border-radius:16px;overflow:hidden;box-shadow:0 25px 50px rgba(0,0,0,0.4);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#0ea5e9 0%,#6366f1 50%,#8b5cf6 100%);padding:36px 36px 28px 36px;text-align:center;">
+              <h1 style="margin:0;font-size:26px;font-weight:800;color:#ffffff;letter-spacing:-0.5px;">MARINESTOCKHUB</h1>
+              <p style="margin:6px 0 0 0;font-size:12px;color:rgba(255,255,255,0.85);text-transform:uppercase;letter-spacing:2px;">Maritime Spare Parts Marketplace</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:26px 36px 0 36px;text-align:center;">
+              <span style="display:inline-block;background:rgba(34,197,94,0.15);border:1px solid rgba(34,197,94,0.3);border-radius:100px;padding:7px 18px;color:#22c55e;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;">
+                Purchase Inquiry (${productCount} Selected Product${productCount > 1 ? 's' : ''})
+              </span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 36px 0 36px;">
+              <p style="margin:0;font-size:17px;color:#e2e8f0;line-height:1.6;">
+                Dear <strong style="color:#ffffff;">${escapeHtml(vendorName)}</strong>,
+              </p>
+              <p style="margin:10px 0 0 0;font-size:14px;color:#94a3b8;line-height:1.7;">
+                A registered buyer on MarineStockHub has requested a consolidated quotation for <strong style="color:#e2e8f0;">${productCount}</strong> of your listed product${productCount > 1 ? 's' : ''}. Please review all items below and reply directly to this email with your quote.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 36px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.16);border-radius:12px;overflow:hidden;border-collapse:collapse;">
+                <thead>
+                  <tr style="background:rgba(14,165,233,0.12);border-bottom:1px solid rgba(148,163,184,0.16);">
+                    <th style="padding:11px 12px;text-align:left;font-size:11px;color:#38bdf8;text-transform:uppercase;letter-spacing:0.8px;">#</th>
+                    <th style="padding:11px 12px;text-align:left;font-size:11px;color:#38bdf8;text-transform:uppercase;letter-spacing:0.8px;">Product</th>
+                    <th style="padding:11px 12px;text-align:left;font-size:11px;color:#38bdf8;text-transform:uppercase;letter-spacing:0.8px;">Brand / Model</th>
+                    <th style="padding:11px 12px;text-align:left;font-size:11px;color:#38bdf8;text-transform:uppercase;letter-spacing:0.8px;">Part No.</th>
+                    <th style="padding:11px 12px;text-align:left;font-size:11px;color:#38bdf8;text-transform:uppercase;letter-spacing:0.8px;">Condition</th>
+                    <th style="padding:11px 12px;text-align:center;font-size:11px;color:#38bdf8;text-transform:uppercase;letter-spacing:0.8px;">Stock</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${productRowsHtml}
+                </tbody>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 36px 22px 36px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:rgba(15,23,42,0.6);border:1px solid rgba(148,163,184,0.15);border-radius:12px;overflow:hidden;">
+                <tr>
+                  <td colspan="2" style="background:rgba(234,179,8,0.1);border-bottom:1px solid rgba(148,163,184,0.1);padding:12px 18px;">
+                    <span style="font-size:12px;font-weight:700;color:#facc15;text-transform:uppercase;letter-spacing:1.2px;">Delivery Requirements</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:12px 18px 6px 18px;font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;width:150px;">Destination Port</td>
+                  <td style="padding:12px 18px 6px 18px;font-size:14px;color:#f1f5f9;font-weight:600;">${escapeHtml(deliveryPort || 'N/A')}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 18px;font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;">ETA</td>
+                  <td style="padding:6px 18px;font-size:14px;color:#e2e8f0;">${escapeHtml(deliveryRequirements?.eta || 'N/A')}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 18px;font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;">ETD</td>
+                  <td style="padding:6px 18px;font-size:14px;color:#e2e8f0;">${escapeHtml(deliveryRequirements?.etd || 'N/A')}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 18px;font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;">Vessel Name</td>
+                  <td style="padding:6px 18px;font-size:14px;color:#e2e8f0;">${escapeHtml(deliveryRequirements?.vessel_name || 'N/A')}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 18px 12px 18px;font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;">Min Qty Required</td>
+                  <td style="padding:6px 18px 12px 18px;font-size:14px;color:#e2e8f0;">${escapeHtml(String(deliveryRequirements?.quantity || '1'))}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 36px 26px 36px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:rgba(15,23,42,0.6);border:1px solid rgba(148,163,184,0.15);border-radius:12px;overflow:hidden;">
+                <tr>
+                  <td colspan="2" style="background:rgba(99,102,241,0.1);border-bottom:1px solid rgba(148,163,184,0.1);padding:12px 18px;">
+                    <span style="font-size:12px;font-weight:700;color:#818cf8;text-transform:uppercase;letter-spacing:1.2px;">Buyer Information</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:12px 18px 6px 18px;font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;width:150px;">Buyer</td>
+                  <td style="padding:12px 18px 6px 18px;font-size:14px;color:#f1f5f9;font-weight:600;">${escapeHtml(buyerName)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 18px 12px 18px;font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase;">Reply Email</td>
+                  <td style="padding:6px 18px 12px 18px;font-size:14px;color:#38bdf8;">
+                    <a href="mailto:${escapeHtml(buyerEmail)}" style="color:#38bdf8;text-decoration:none;">${escapeHtml(buyerEmail)}</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:rgba(15,23,42,0.5);padding:20px 36px;text-align:center;border-top:1px solid rgba(148,163,184,0.08);">
+              <p style="margin:0 0 4px 0;font-size:12px;color:#64748b;">This consolidated email was sent by MarineStockHub Maritime Marketplace.</p>
+              <p style="margin:0 0 8px 0;font-size:12px;color:#64748b;">Reply directly to this email to respond to the buyer.</p>
+              <p style="margin:0;font-size:11px;color:#475569;">© ${currentYear} MarineStockHub. All rights reserved.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+  `.trim();
+
+  const mailOptions = {
+    from: SYSTEM_FROM,
+    to: vendorEmail,
+    replyTo: buyerEmail,
+    subject,
+    html,
+    text,
+  };
+
+  if (cc) mailOptions.cc = cc;
+  if (bcc) mailOptions.bcc = bcc;
+
+  const { data, error } = await sendMail(mailOptions);
+  if (error) {
+    console.error(`Bulk inquiry email error for ${vendorEmail}:`, error);
+    throw new Error(`Email delivery failed: ${error.message}`);
+  }
+
+  console.log(`Bulk inquiry email sent to ${vendorEmail} for ${productCount} product(s) (Message ID: ${data?.id})`);
+  return { messageId: data?.id, subject, text };
 }
 
 

@@ -187,6 +187,9 @@ export default function BuyerDashboard() {
   const [showCc, setShowCc] = useState(false);
   const [showBcc, setShowBcc] = useState(false);
   const [showSendDropdown, setShowSendDropdown] = useState(false);
+  const [selectedBulkProducts, setSelectedBulkProducts] = useState([]);
+  const [sendingBulk, setSendingBulk] = useState(false);
+  const [bulkResultModal, setBulkResultModal] = useState(null);
   const [equipmentSearch, setEquipmentSearch] = useState('');
   const [manufacturerSearch, setManufacturerSearch] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
@@ -1080,9 +1083,87 @@ export default function BuyerDashboard() {
     }));
   };
 
+  const selectedBulkIds = useMemo(() => new Set(selectedBulkProducts.map(p => p.id)), [selectedBulkProducts]);
+
+  const bulkVendorGroups = useMemo(() => {
+    const groups = new Map();
+    for (const p of selectedBulkProducts) {
+      const vid = p.provider_id ?? p.seller_id ?? p.user_id ?? `unknown-${p.id}`;
+      if (!groups.has(vid)) {
+        groups.set(vid, { vendorId: vid, items: [] });
+      }
+      groups.get(vid).items.push(p);
+    }
+    return [...groups.values()];
+  }, [selectedBulkProducts]);
+
+  const toggleBulkProduct = (product) => {
+    setSelectedBulkProducts(prev =>
+      prev.some(item => item.id === product.id)
+        ? prev.filter(item => item.id !== product.id)
+        : [...prev, product]
+    );
+  };
+
+  const removeBulkProduct = (productId) => {
+    setSelectedBulkProducts(prev => prev.filter(item => item.id !== productId));
+  };
+
+  const clearBulkSelection = () => setSelectedBulkProducts([]);
+
+  const handleSendBulkEnquiry = async () => {
+    if (isReseller) {
+      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
+      return;
+    }
+    if (selectedBulkProducts.length === 0) {
+      toast.error('Please select at least one product first.');
+      return;
+    }
+    if (!inquiryMeta.destination.trim()) {
+      toast.error('Please enter Destination Port in the Inquiry Details section.');
+      return;
+    }
+    if (!inquiryMeta.eta.trim()) {
+      toast.error('Please select ETA in the Inquiry Details section (compulsory).');
+      return;
+    }
+    if (sendingBulk) return;
+
+    setSendingBulk(true);
+    try {
+      const res = await axios.post(`${API}/buyer/bulk-inquiries`, {
+        product_ids: selectedBulkProducts.map(p => p.id),
+        destination_location: inquiryMeta.destination.trim(),
+        delivery_requirements: {
+          eta: inquiryMeta.eta.trim(),
+          etd: inquiryMeta.etd ? inquiryMeta.etd.trim() : null,
+          vessel_name: inquiryMeta.vesselName ? inquiryMeta.vesselName.trim() : null,
+          quantity: filters.minQty || 1,
+        },
+      }, { headers: { Authorization: `Bearer ${token}` } });
+
+      if (res.data?.emailsFailed > 0) {
+        toast.success(res.data.message, { duration: 6000 });
+      } else {
+        toast.success(res.data?.message || 'Bulk enquiry sent successfully!', { duration: 6000 });
+      }
+      setBulkResultModal(res.data);
+      setSelectedBulkProducts([]);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to send bulk enquiry.');
+    } finally {
+      setSendingBulk(false);
+    }
+  };
+
   const clearAll = () => { setFilters({ equipment:[], manufacturer:[], modelNumber:'', partNumber:'', stockLocation:[], minQty:1, serviceType:'', partCategory:'', condition:'' }); };
 
   const handleSendInquiry = async (clientType) => {
+    if (isReseller) {
+      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
+      return;
+    }
     if (!selectedProduct) return;
     if (!inquiryMeta.destination.trim()) { toast.error('Please enter Destination Port in the inquiry details section.'); return; }
     if (!inquiryMeta.eta.trim()) { toast.error('Please select ETA in the inquiry details section (compulsory).'); return; }
@@ -1131,16 +1212,9 @@ export default function BuyerDashboard() {
   };
 
   const openComposeModal = (product) => {
-    if (isReseller && walletInfo) {
-      const { wallet, settings } = walletInfo;
-      if (!wallet.activated) {
-        walletRef.current?.open(`Recharge at least ₹${settings.min_initial_recharge} to activate your wallet and start sending enquiries.`);
-        return;
-      }
-      if (wallet.balance < settings.enquiry_price) {
-        walletRef.current?.open(`Each enquiry costs ₹${settings.enquiry_price}, but your balance is ₹${wallet.balance}. Please recharge to continue.`);
-        return;
-      }
+    if (isReseller) {
+      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
+      return;
     }
     if (!inquiryMeta.destination.trim()) {
       toast.error('Please enter Destination Port in the inquiry details section.');
@@ -1522,6 +1596,112 @@ export default function BuyerDashboard() {
           </div>
         </div>
 
+        {/* ── Bulk Enquiry Selected-Products Summary ── */}
+        {selectedBulkProducts.length > 0 && (
+          <div
+            className="glass-card"
+            style={{
+              padding: '1.15rem 1.5rem',
+              marginBottom: '1.25rem',
+              background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.06), rgba(14, 165, 233, 0.06))',
+              border: '1.5px solid rgba(37, 99, 235, 0.3)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
+              <div>
+                <h4 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
+                  Bulk Enquiry Summary — {selectedBulkProducts.length} Product{selectedBulkProducts.length !== 1 ? 's' : ''} Selected
+                </h4>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                  Automatically grouped into <strong>{bulkVendorGroups.length}</strong> vendor email{bulkVendorGroups.length !== 1 ? 's' : ''} (multiple products from the same vendor are combined into one email).
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={clearBulkSelection}
+                  disabled={sendingBulk}
+                  style={{ padding: '0.55rem 1rem', fontSize: '0.85rem' }}
+                >
+                  Clear All
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleSendBulkEnquiry}
+                  disabled={sendingBulk}
+                  style={{
+                    padding: '0.65rem 1.4rem',
+                    fontSize: '0.92rem',
+                    fontWeight: 700,
+                    background: 'linear-gradient(135deg, #2563eb, #0284c7)',
+                    boxShadow: '0 6px 16px rgba(37, 99, 235, 0.25)',
+                  }}
+                >
+                  {sendingBulk ? 'Sending Bulk Enquiry…' : `Send Bulk Enquiry (${selectedBulkProducts.length})`}
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '220px', overflowY: 'auto' }}>
+              {bulkVendorGroups.map((group, gIdx) => (
+                <div
+                  key={group.vendorId}
+                  style={{
+                    padding: '0.6rem 0.85rem',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'rgba(255, 255, 255, 0.85)',
+                    border: '1px solid var(--border-color)',
+                  }}
+                >
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--accent-primary)', marginBottom: '0.35rem' }}>
+                    Vendor Group {gIdx + 1} · {group.items.length} item{group.items.length !== 1 ? 's' : ''} (1 consolidated email)
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    {group.items.map(item => (
+                      <span
+                        key={item.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          padding: '0.3rem 0.65rem',
+                          borderRadius: 'var(--radius-full)',
+                          background: 'var(--bg-surface)',
+                          border: '1px solid var(--border-color)',
+                          fontSize: '0.8rem',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <strong>{item.product_name || item.category || 'Product'}</strong>
+                        {item.part_number && <span style={{ color: 'var(--text-muted)', fontFamily: 'monospace' }}>({item.part_number})</span>}
+                        <button
+                          type="button"
+                          onClick={() => removeBulkProduct(item.id)}
+                          aria-label={`Remove ${item.product_name || 'product'} from bulk enquiry`}
+                          title="Remove from selection"
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: 'var(--danger)',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            padding: '0 0.15rem',
+                            lineHeight: 1,
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Results — Single unified table */}
         {(!hasSearched && !selectedShipId) ? (
           <div className="glass-card empty-state" style={{ padding:'4rem 2rem', textAlign:'center' }}>
@@ -1611,33 +1791,48 @@ export default function BuyerDashboard() {
                   });
                 }
 
+                const allPageSelected = paginatedProducts.length > 0 && paginatedProducts.every(p => selectedBulkIds.has(p.id));
+                const toggleSelectAllOnPage = () => {
+                  if (allPageSelected) {
+                    const pageIds = new Set(paginatedProducts.map(p => p.id));
+                    setSelectedBulkProducts(prev => prev.filter(item => !pageIds.has(item.id)));
+                  } else {
+                    setSelectedBulkProducts(prev => {
+                      const existing = new Set(prev.map(item => item.id));
+                      const additions = paginatedProducts.filter(p => !existing.has(p.id));
+                      return [...prev, ...additions];
+                    });
+                  }
+                };
+
                 const tableHeaders = [
+                  'Select',
                   ...(isSearchActive ? ['Seller ID'] : []),
                   ...columnOrder,
                   'Action'
                 ];
 
                 /* Column-width map for buyer table.
-                   Narrow cols: Seller ID, QTY, Category, Condition, Payment, Warranty
+                   Narrow cols: Select, Seller ID, QTY, Category, Condition, Payment, Warranty
                    Wide col: Part Name (wraps instead of truncating) */
                 const colWidths = isSearchActive
-                  ? { 'Seller ID': 90, 'Equipment': 110, 'Manufacturer': 110, 'Model': 100,
+                  ? { 'Select': 52, 'Seller ID': 90, 'Equipment': 110, 'Manufacturer': 110, 'Model': 100,
                       'Category': 85, 'Part Name': 220, 'Part No.': 105, 'Location': 105,
                       'QTY': 55, 'Business Type': 105, 'Payment': 95, 'Condition': 90,
                       'Warranty': 90, 'Last Updated': 95, 'Action': 145 }
-                  : { 'Equipment': 120, 'Manufacturer': 120, 'Model': 105,
+                  : { 'Select': 52, 'Equipment': 120, 'Manufacturer': 120, 'Model': 105,
                       'Category': 85, 'Part Name': 235, 'Part No.': 110, 'Location': 110,
                       'QTY': 55, 'Business Type': 110, 'Payment': 95, 'Condition': 90,
                       'Warranty': 90, 'Last Updated': 95, 'Action': 150 };
 
-                /* Columns that are reorderable (everything except Seller ID & Action) */
+                /* Columns that are reorderable (everything except Select, Seller ID & Action) */
                 const isDraggableHeader = (h) => columnOrder.includes(h);
 
                 return (
                   <>
                     <div style={{ overflowX:'auto', width:'100%' }}>
                       <table className="buyer-products-table" style={{ width:'100%', borderCollapse:'collapse', textAlign:'left', fontSize:'0.9rem',
-                                      minWidth: isSearchActive ? 1490 : 1570,
+                                      minWidth: isSearchActive ? 1542 : 1622,
                                       tableLayout: 'fixed' }}>
                         <colgroup>
                           {tableHeaders.map(h => (
@@ -1647,6 +1842,28 @@ export default function BuyerDashboard() {
                         <thead>
                           <tr style={{ borderBottom:'2px solid var(--border-color)' }}>
                             {tableHeaders.map(h => {
+                              if (h === 'Select') {
+                                return (
+                                  <th
+                                    key={h}
+                                    style={{
+                                      padding: '0.6rem 0.5rem',
+                                      textAlign: 'center',
+                                      background: 'var(--bg-surface)',
+                                      borderBottom: '2px solid var(--border-color)',
+                                    }}
+                                    title="Select all products on this page"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={allPageSelected}
+                                      onChange={toggleSelectAllOnPage}
+                                      aria-label="Select all products on this page"
+                                      style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                                    />
+                                  </th>
+                                );
+                              }
                               const draggable = isDraggableHeader(h);
                               const isDragging = draggingCol === h;
                               const isDragOver = dragOverCol === h;
@@ -1687,8 +1904,21 @@ export default function BuyerDashboard() {
                     const sellerLabel = sellerIdMap[pid] || '—';
 
                     /* renderCell: returns the correct <td> for a given header */
+                    const isBulkSelected = selectedBulkIds.has(p.id);
                     const renderCell = (h) => {
                       switch (h) {
+                        case 'Select':
+                          return (
+                            <td key={h} style={{ padding:'0.75rem 0.5rem', textAlign:'center' }}>
+                              <input
+                                type="checkbox"
+                                checked={isBulkSelected}
+                                onChange={() => toggleBulkProduct(p)}
+                                aria-label={`Select ${p.product_name || p.category || 'product'} for bulk enquiry`}
+                                style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                              />
+                            </td>
+                          );
                         case 'Seller ID':
                           return (
                             <td key={h} style={{ padding:'0.75rem' }}>
@@ -1760,9 +1990,9 @@ export default function BuyerDashboard() {
                     };
 
                     return (
-                      <tr key={p.id} style={{ borderBottom:'1px solid var(--border-color)', transition:'background 0.15s' }}
-                          onMouseEnter={e=>e.currentTarget.style.background='var(--bg-card-hover)'}
-                          onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                      <tr key={p.id} style={{ borderBottom:'1px solid var(--border-color)', transition:'background 0.15s', background: isBulkSelected ? 'rgba(37, 99, 235, 0.05)' : 'transparent' }}
+                          onMouseEnter={e=>e.currentTarget.style.background = isBulkSelected ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg-card-hover)'}
+                          onMouseLeave={e=>e.currentTarget.style.background = isBulkSelected ? 'rgba(37, 99, 235, 0.05)' : 'transparent'}>
                         {tableHeaders.map(h => renderCell(h))}
                       </tr>
                     );
@@ -1782,6 +2012,7 @@ export default function BuyerDashboard() {
                     })
                     .map((sc, i) => (
                       <tr key={`incompat-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(245,158,11,0.25)', background:'rgba(245,158,11,0.08)' }}>
+                        <td style={{ padding:'0.75rem 0.5rem', textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
                         {isSearchActive && (
                           <td style={{ padding:'0.75rem' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
                         )}
@@ -1835,6 +2066,7 @@ export default function BuyerDashboard() {
                     })
                     .map((sc, i) => (
                       <tr key={`unavail-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(239,68,68,0.25)', background:'rgba(239,68,68,0.08)' }}>
+                        <td style={{ padding:'0.75rem 0.5rem', textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
                         {isSearchActive && (
                           <td style={{ padding:'0.75rem' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
                         )}
@@ -2455,6 +2687,114 @@ export default function BuyerDashboard() {
 
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* ═══ BULK ENQUIRY VENDOR GROUPING RESULT MODAL ═══ */}
+      {bulkResultModal && (
+        <div
+          style={{ position:'fixed', inset:0, zIndex:1050, background:'rgba(0,0,0,0.5)', backdropFilter:'blur(4px)', display:'flex', alignItems:'center', justifyContent:'center', padding:'1rem' }}
+          onClick={() => setBulkResultModal(null)}
+        >
+          <div
+            className="glass-card"
+            style={{ width: 680, maxWidth: '95vw', maxHeight: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg-card)' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '1.2rem', margin: 0, color: 'var(--text-primary)' }}>
+                  Bulk Enquiry Summary
+                </h3>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  {bulkResultModal.totalProducts} product{bulkResultModal.totalProducts !== 1 ? 's' : ''} grouped into {bulkResultModal.totalVendors} consolidated vendor email{bulkResultModal.totalVendors !== 1 ? 's' : ''}.
+                </p>
+              </div>
+              <button type="button" onClick={() => setBulkResultModal(null)} style={{ background: 'none', border: 'none', fontSize: '1.3rem', cursor: 'pointer', color: 'var(--text-muted)' }}>✕</button>
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              {(bulkResultModal.vendorSummaries || []).map((v) => (
+                <div
+                  key={v.provider_id}
+                  style={{
+                    padding: '1rem',
+                    borderRadius: 'var(--radius-md)',
+                    border: `1px solid ${v.emailStatus === 'sent' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.45)'}`,
+                    background: 'var(--bg-surface)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                    <div>
+                      <strong style={{ color: 'var(--text-primary)', fontSize: '0.95rem' }}>{v.company_name}</strong>
+                      <span style={{ marginLeft: '0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                        ({v.product_count} product{v.product_count !== 1 ? 's' : ''} in 1 email)
+                      </span>
+                    </div>
+                    <span
+                      style={{
+                        padding: '0.2rem 0.6rem',
+                        borderRadius: '999px',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        background: v.emailStatus === 'sent' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.15)',
+                        color: v.emailStatus === 'sent' ? '#047857' : '#b45309',
+                      }}
+                    >
+                      {v.emailStatus === 'sent' ? 'Email Sent' : 'Registered — Send via Mail App'}
+                    </span>
+                  </div>
+
+                  <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                    {(v.products || []).map(p => (
+                      <li key={p.id}>
+                        <strong>{p.product_name}</strong>
+                        {[p.brand, p.model_number, p.part_number].filter(Boolean).length > 0 && (
+                          <span> — {[p.brand, p.model_number, p.part_number].filter(Boolean).join(' · ')}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+
+                  {v.emailStatus !== 'sent' && v.provider_email && (
+                    <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <a
+                        href={getEmailClientUrl('gmail', v.provider_email, v.subject, v.body)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-secondary btn-sm"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        Open in Gmail
+                      </a>
+                      <a
+                        href={getEmailClientUrl('outlook', v.provider_email, v.subject, v.body)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-secondary btn-sm"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        Open in Outlook
+                      </a>
+                      <a
+                        href={getEmailClientUrl('mailto', v.provider_email, v.subject, v.body)}
+                        className="btn btn-secondary btn-sm"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        Default Mail App
+                      </a>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-primary" onClick={() => setBulkResultModal(null)}>
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}

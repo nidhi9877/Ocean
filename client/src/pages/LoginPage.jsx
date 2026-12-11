@@ -27,8 +27,16 @@ export default function LoginPage() {
       const res = await axios.post(`${API}/auth/login`, { username: username.trim(), password });
       login(res.data.user, res.data.token);
       if (res.data.user.role === 'seller' || res.data.user.role === 'provider') {
-        toast.success(`Welcome back, ${res.data.user.username}!`);
-        navigate('/seller/dashboard');
+        if (res.data.stockStatus?.needsInitialUpload) {
+          toast.error("Welcome! You haven't uploaded your stock yet. Please upload your stock to continue.", {
+            id: 'first-time-upload-warning',
+            duration: 6000,
+          });
+          navigate('/seller/add-options', { state: { firstTimeUploadWarning: true } });
+        } else {
+          toast.success(`Welcome back, ${res.data.user.username}!`);
+          navigate('/seller/dashboard');
+        }
       } else if (res.data.user.role === 'admin') {
         toast.success(`Welcome back, ${res.data.user.username}!`);
         navigate('/admin');

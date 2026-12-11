@@ -266,11 +266,31 @@ export async function initDatabase() {
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS unfreeze_note TEXT`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS activity_reset_at TIMESTAMPTZ`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS inventory_verified_at TIMESTAMPTZ`,
+<<<<<<< Updated upstream
         // Optional second address that receives buyer enquiries only (never OTPs or account mail)
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS secondary_email VARCHAR(255)`
+=======
+        sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS has_uploaded_stock BOOLEAN NOT NULL DEFAULT FALSE`
+>>>>>>> Stashed changes
       ]);
     } catch (e) {
       console.log('Columns likely already exist or minor error:', e.message);
+    }
+
+    // Backfill has_uploaded_stock for existing sellers who already have products or verified inventory
+    // so they are never treated as first-time new sellers.
+    try {
+      await sql`
+        UPDATE providers p
+        SET has_uploaded_stock = TRUE
+        WHERE has_uploaded_stock = FALSE
+          AND (
+            p.inventory_verified_at IS NOT NULL
+            OR EXISTS (SELECT 1 FROM products pr WHERE pr.provider_id = p.id)
+          )
+      `;
+    } catch (e) {
+      console.log('Note on has_uploaded_stock backfill:', e.message);
     }
 
     // Enable pg_trgm extension for fuzzy search in parallel

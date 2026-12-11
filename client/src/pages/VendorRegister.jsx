@@ -23,6 +23,8 @@ export default function VendorRegister() {
     confirmPassword: ''
   });
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false);
   const [termsVersion, setTermsVersion] = useState(null); // version of the T&C the applicant accepted
   const navigate = useNavigate();
@@ -206,12 +208,78 @@ export default function VendorRegister() {
               </div>
               <div className="form-row">
                 <div className="form-group">
-                  <label className="form-label">Password</label>
-                  <input className="form-input" type="password" name="password" value={formData.password} onChange={handleChange} required />
+                  <label className="form-label" htmlFor="seller-password">Password</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      id="seller-password"
+                      className="form-input"
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      value={formData.password}
+                      onChange={handleChange}
+                      autoComplete="new-password"
+                      style={{ paddingRight: '3.75rem' }}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(v => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '0.85rem',
+                        fontWeight: 600,
+                        color: 'var(--accent-primary)',
+                        padding: '0.25rem',
+                        zIndex: 2,
+                      }}
+                    >
+                      {showPassword ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Confirm Password</label>
-                  <input className="form-input" type="password" name="confirmPassword" value={formData.confirmPassword} onChange={handleChange} required />
+                  <label className="form-label" htmlFor="seller-confirm-password">Confirm Password</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      id="seller-confirm-password"
+                      className="form-input"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      name="confirmPassword"
+                      value={formData.confirmPassword}
+                      onChange={handleChange}
+                      autoComplete="new-password"
+                      style={{ paddingRight: '3.75rem' }}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(v => !v)}
+                      aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '0.85rem',
+                        fontWeight: 600,
+                        color: 'var(--accent-primary)',
+                        padding: '0.25rem',
+                        zIndex: 2,
+                      }}
+                    >
+                      {showConfirmPassword ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
                 </div>
               </div>
               

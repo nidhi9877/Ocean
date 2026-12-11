@@ -95,6 +95,8 @@ export default function ProviderDashboard() {
   const [deleting, setDeleting] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showIntelligence, setShowIntelligence] = useState(false);
+  const [needsStockUpdate, setNeedsStockUpdate] = useState(false);
+  const [updatingStockNow, setUpdatingStockNow] = useState(false);
 
   // Low-stock pop-up: on arrival, then every 90 min. The last time it was shown is kept in
   // localStorage so reloading the page or editing products doesn't bring it back early.
@@ -197,10 +199,19 @@ export default function ProviderDashboard() {
       const res = await axios.get(`${API}/seller/profile`, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (res.data.stockStatus?.needsInitialUpload) {
+        toast.error("Welcome! You haven't uploaded your stock yet. Please upload your stock to continue.", {
+          id: 'first-time-upload-warning',
+          duration: 6000,
+        });
+        navigate('/seller/add-options', { replace: true, state: { firstTimeUploadWarning: true } });
+        return;
+      }
       setProvider(res.data.seller || res.data.provider);
       const fetchedProducts = res.data.products || [];
       setProducts(fetchedProducts);
       setProductsLoaded(true);
+      setNeedsStockUpdate(Boolean(res.data.stockStatus?.needsStockUpdate));
       
       // Default to "All Departments" (selectedDepartment remains empty string '')
       
@@ -208,6 +219,23 @@ export default function ProviderDashboard() {
       console.error('Failed to fetch profile:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Daily stock confirmation button below inventory for existing sellers
+  const handleUpdateStockNow = async () => {
+    setUpdatingStockNow(true);
+    try {
+      const res = await axios.post(`${API}/seller/inventory/confirm`, {}, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setNeedsStockUpdate(false);
+      toast.success(res.data?.message || 'Stock updated successfully!');
+      await fetchProfile();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not update stock. Please try again.');
+    } finally {
+      setUpdatingStockNow(false);
     }
   };
 
@@ -1437,6 +1465,59 @@ export default function ProviderDashboard() {
                   </div>
                 </div>
               )}
+
+              {/* ── Update Stock Section Below Inventory (for existing sellers) ── */}
+              <div
+                className="glass-card"
+                style={{
+                  marginTop: '1.25rem',
+                  padding: '1.15rem 1.5rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '1rem',
+                  background: needsStockUpdate ? 'rgba(245, 158, 11, 0.08)' : 'rgba(16, 185, 129, 0.06)',
+                  border: `1.5px solid ${needsStockUpdate ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.3)'}`,
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      fontSize: '0.95rem',
+                      color: needsStockUpdate ? '#b45309' : '#047857',
+                      marginBottom: '0.2rem',
+                    }}
+                  >
+                    {needsStockUpdate ? 'Stock Update Required' : 'Stock Up to Date'}
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                    {needsStockUpdate
+                      ? 'Your stock information is not completely updated. Please update your stock to access the latest information.'
+                      : 'All your stock records are updated for today. You can also confirm or update your stock anytime below.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleUpdateStockNow}
+                  disabled={updatingStockNow}
+                  style={{
+                    minWidth: '185px',
+                    padding: '0.75rem 1.5rem',
+                    fontWeight: 700,
+                    background: needsStockUpdate
+                      ? 'linear-gradient(135deg, #d97706, #f59e0b)'
+                      : 'linear-gradient(135deg, #059669, #10b981)',
+                    boxShadow: needsStockUpdate
+                      ? '0 6px 16px rgba(217, 119, 6, 0.25)'
+                      : '0 6px 16px rgba(5, 150, 105, 0.22)',
+                  }}
+                >
+                  {updatingStockNow ? 'Updating Stock…' : (needsStockUpdate ? 'Update Stock Now' : 'Update Stock')}
+                </button>
+              </div>
             </div>
             {/* Download Menu was here */}
 

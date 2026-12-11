@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import { Link } from 'react-router-dom';
@@ -78,6 +79,10 @@ export default function BuyerInquiries() {
   const [showSendDropdown, setShowSendDropdown] = useState(false);
 
   const openComposeModal = (item) => {
+    if (user?.role === 'reseller') {
+      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
+      return;
+    }
     setSelectedInquiry(item);
     const isSent = item.category === 'sent' || item.item_type === 'inquiry';
 
@@ -112,6 +117,10 @@ export default function BuyerInquiries() {
   };
 
   const handleSendEmail = (clientType) => {
+    if (user?.role === 'reseller') {
+      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
+      return;
+    }
     if (!selectedInquiry) return;
     // Enquiries go to the seller's primary and (if set) secondary email
     const to = [selectedInquiry.provider_email, selectedInquiry.provider_secondary_email].filter(Boolean).join(',');
