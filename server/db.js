@@ -266,12 +266,9 @@ export async function initDatabase() {
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS unfreeze_note TEXT`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS activity_reset_at TIMESTAMPTZ`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS inventory_verified_at TIMESTAMPTZ`,
-<<<<<<< Updated upstream
         // Optional second address that receives buyer enquiries only (never OTPs or account mail)
-        sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS secondary_email VARCHAR(255)`
-=======
+        sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS secondary_email VARCHAR(255)`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS has_uploaded_stock BOOLEAN NOT NULL DEFAULT FALSE`
->>>>>>> Stashed changes
       ]);
     } catch (e) {
       console.log('Columns likely already exist or minor error:', e.message);
