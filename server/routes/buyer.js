@@ -4,6 +4,7 @@ import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { sendInquiryEmail, sendProviderNotification, sendBulkInquiryEmail, buildBulkInquiryDraft } from '../utils/email.js';
 import { debitWallet, creditWallet, getWalletSettings } from '../utils/wallet.js';
+import { buildMarketIntelligence } from '../utils/marketIntelligence.js';
 
 const router = Router();
 
@@ -11,6 +12,24 @@ const router = Router();
 router.use('/ships', authenticateToken, (req, res, next) => {
   if (req.user.role === 'reseller') return res.status(403).json({ error: 'Ship management is not available for reseller accounts.' });
   next();
+});
+
+// ─── GET /marketplace-intelligence — "My Marketplace" for resellers ────────────
+router.get('/marketplace-intelligence', authenticateToken, async (req, res) => {
+  if (req.user.role !== 'reseller') return res.status(403).json({ error: 'My Marketplace is available for reseller accounts only.' });
+  try {
+    const products = await sql`
+      SELECT p.provider_id, p.product_name, p.category, p.brand, p.quantity, p.part_category
+      FROM products p
+      JOIN providers pr ON p.provider_id = pr.id
+      WHERE pr.frozen_at IS NULL
+      ORDER BY p.category, p.product_name
+    `;
+    res.json(buildMarketIntelligence(products));
+  } catch (error) {
+    console.error('Error building marketplace intelligence:', error);
+    res.status(500).json({ error: 'Failed to load My Marketplace' });
+  }
 });
 
 // ─── POST /inquiries — Send inquiry + professional email to vendor ───────────

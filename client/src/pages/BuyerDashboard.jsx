@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import ResellerWallet from '../components/ResellerWallet';
+import MarketplaceIntelligenceModal from '../components/MarketplaceIntelligenceModal';
 import MarineNewsTicker from '../components/MarineNewsTicker';
 
 const API = '/api';
@@ -173,6 +174,7 @@ export default function BuyerDashboard() {
   const isReseller = user?.role === 'reseller';
   const walletRef = useRef(null);
   const [walletInfo, setWalletInfo] = useState(null);
+  const [showMarketplace, setShowMarketplace] = useState(false);
   const [allProducts, setAllProducts] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [hasSearched, setHasSearched] = useState(true);
@@ -1273,6 +1275,9 @@ export default function BuyerDashboard() {
             {!isReseller && <button onClick={() => setShowShipsModal(true)} className="btn btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:'0.5rem', background: ships.length > 0 ? 'linear-gradient(135deg, #059669, #10b981)' : undefined, position:'relative' }}>
               My Ships
               {ships.length > 0 && <span style={{ display:'inline-flex', alignItems:'center', justifyContent:'center', width:20, height:20, borderRadius:'50%', background:'rgba(255,255,255,0.3)', fontSize:'0.7rem', fontWeight:'700' }}>{ships.length}</span>}
+            </button>}
+            {isReseller && <button type="button" onClick={() => setShowMarketplace(true)} className="btn btn-primary" style={{ background:'linear-gradient(135deg, #059669, #10b981)' }}>
+              My Marketplace
             </button>}
             <a href="/buyer/inquiries" className="btn btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:'0.5rem' }}>My recents</a>
             {isReseller && <ResellerWallet ref={walletRef} token={token} user={user} onChange={setWalletInfo} />}
@@ -3398,6 +3403,11 @@ export default function BuyerDashboard() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ═══ MY MARKETPLACE (reseller intelligence) ═══ */}
+      {showMarketplace && isReseller && (
+        <MarketplaceIntelligenceModal token={token} onClose={() => setShowMarketplace(false)} />
       )}
 
       {/* ═══ SHIP MARKET AVAILABILITY EXPORT MODAL ═══ */}
