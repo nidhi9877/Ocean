@@ -166,7 +166,7 @@
       </a>
 
       <!-- Desktop Navigation Links -->
-      <nav class="hidden lg:flex items-center gap-7 text-sm font-semibold text-slate-600">
+      <nav class="hidden xl:flex items-center gap-6 text-sm font-semibold text-slate-600">
         <a href="#challenge" class="hover:text-ocean-900 transition-colors">Industry Challenge</a>
         <a href="#approach" class="hover:text-ocean-900 transition-colors">6-Step Approach</a>
         <a href="#playbooks" class="hover:text-ocean-900 transition-colors">Buyer &amp; Seller Playbooks</a>
@@ -175,11 +175,14 @@
       </nav>
 
       <!-- Header CTA -->
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+        <a href="/marketplace" target="_top" class="hidden sm:inline-flex items-center whitespace-nowrap bg-amber-500 hover:bg-amber-400 text-ocean-900 text-xs sm:text-sm font-bold px-4 sm:px-5 py-2.5 rounded-xl transition-all shadow-sm">
+          <span>Browse Stock</span>
+        </a>
         <a href="/login" target="_top" class="inline-flex items-center gap-2 border border-ocean-900 text-ocean-900 hover:bg-ocean-900 hover:text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2.5 rounded-xl transition-all">
           <span>Login</span>
         </a>
-        <a href="#connect" class="inline-flex items-center gap-2 bg-ocean-900 hover:bg-ocean-800 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2.5 rounded-xl transition-all shadow-sm hover:shadow">
+        <a href="#connect" class="hidden md:inline-flex items-center gap-2 whitespace-nowrap bg-ocean-900 hover:bg-ocean-800 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2.5 rounded-xl transition-all shadow-sm hover:shadow">
           <span>Book Demo</span>
           <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
         </a>
@@ -213,6 +216,18 @@
           <p class="text-lg sm:text-xl text-slate-300 max-w-2xl leading-relaxed font-normal">
             A smarter discovery journey for marine buyers and suppliers.
           </p>
+
+          <!-- Direct stock access: no account needed to browse or search -->
+          <form action="/marketplace" method="get" target="_top" class="max-w-2xl space-y-3">
+            <div class="flex flex-col sm:flex-row gap-3">
+              <label for="stock-search" class="sr-only">Search live stock</label>
+              <input id="stock-search" name="q" type="search" autocomplete="off" placeholder="Part name, number, equipment or manufacturer" class="flex-1 min-w-0 px-5 py-4 rounded-xl bg-white text-ocean-900 placeholder-slate-500 text-sm sm:text-base focus:outline-none focus:ring-4 focus:ring-amber-400/50">
+              <button type="submit" class="bg-amber-500 hover:bg-amber-400 text-ocean-900 font-display font-bold text-sm sm:text-base px-7 py-4 rounded-xl transition-colors">Search Stock</button>
+            </div>
+            <p class="text-sm text-slate-300">
+              No account needed to search. <a href="/marketplace" target="_top" class="font-semibold text-amber-300 hover:text-white transition-colors">View all stock →</a>
+            </p>
+          </form>
 
           <!-- Interactive Role Entry Buttons -->
           <div class="pt-2 flex flex-col sm:flex-row gap-4">

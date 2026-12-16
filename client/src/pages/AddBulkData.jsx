@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
+import SuggestInput from '../components/SuggestInput';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
@@ -206,6 +207,17 @@ export default function AddBulkData() {
     transition: 'border-color 0.15s ease',
   };
 
+  // Cell with suggestions from everything already listed on the platform
+  const suggestCell = (row, index, rowField, field) => (
+    <SuggestInput
+      style={inputStyle}
+      field={field}
+      context={{ category: row.equipment, brand: row.manufacturer, model_number: row.modelNumber, product_name: row.partName }}
+      value={row[rowField]}
+      onChange={value => handleRowChange(index, rowField, value)}
+    />
+  );
+
   return (
     <>
       <Navbar />
@@ -251,13 +263,13 @@ export default function AddBulkData() {
                       <tr key={index}>
                         <td style={{ ...tdStyle, color: 'var(--text-muted)', fontSize: '0.8rem', textAlign: 'center' }}>{row.srNo}</td>
                         <td style={tdStyle}>
-                          <input style={inputStyle} value={row.equipment} onChange={e => handleRowChange(index, 'equipment', e.target.value)} />
+                          {suggestCell(row, index, 'equipment', 'category')}
                         </td>
                         <td style={tdStyle}>
-                          <input style={inputStyle} value={row.manufacturer} onChange={e => handleRowChange(index, 'manufacturer', e.target.value)} />
+                          {suggestCell(row, index, 'manufacturer', 'brand')}
                         </td>
                         <td style={tdStyle}>
-                          <input style={inputStyle} value={row.modelNumber} onChange={e => handleRowChange(index, 'modelNumber', e.target.value)} />
+                          {suggestCell(row, index, 'modelNumber', 'model_number')}
                         </td>
                         <td style={tdStyle}>
                           <select
@@ -277,13 +289,13 @@ export default function AddBulkData() {
                           </select>
                         </td>
                         <td style={tdStyle}>
-                          <input style={inputStyle} value={row.partName} onChange={e => handleRowChange(index, 'partName', e.target.value)} />
+                          {suggestCell(row, index, 'partName', 'product_name')}
                         </td>
                         <td style={tdStyle}>
-                          <input style={inputStyle} value={row.partNumer} onChange={e => handleRowChange(index, 'partNumer', e.target.value)} />
+                          {suggestCell(row, index, 'partNumer', 'part_number')}
                         </td>
                         <td style={tdStyle}>
-                          <input style={inputStyle} value={row.stockLocation} onChange={e => handleRowChange(index, 'stockLocation', e.target.value)} />
+                          {suggestCell(row, index, 'stockLocation', 'location')}
                         </td>
                         <td style={tdStyle}>
                           <input type="number" style={inputStyle} value={row.qunatity} onChange={e => handleRowChange(index, 'qunatity', e.target.value)} />

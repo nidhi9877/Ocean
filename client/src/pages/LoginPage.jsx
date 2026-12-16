@@ -209,6 +209,15 @@ export default function LoginPage() {
               </button>
             </form>
 
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              style={{ marginTop: '0.75rem' }}
+              onClick={() => navigate('/marketplace')}
+            >
+              Browse stock without an account
+            </button>
+
             {/* Divider */}
             <div className="login-divider">New here? Register as</div>
 

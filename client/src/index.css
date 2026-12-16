@@ -1952,6 +1952,110 @@ select.inline-edit-input {
   font-weight: 700;
 }
 
+/* ===== Buyer stock table: compact, columns sized by their content ===== */
+.dashboard-container.buyer-dashboard {
+  max-width: 1680px;
+  padding: 76px 1rem 1.5rem;
+}
+
+.buyer-dashboard .dashboard-header {
+  margin-bottom: 0.85rem;
+}
+
+.buyer-results-card:hover {
+  transform: none; /* a large table shouldn't shift under the pointer */
+}
+
+.buyer-products-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.buyer-products-table th {
+  padding: 0.5rem 0.32rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border-bottom: 2px solid var(--border-color);
+}
+
+.buyer-products-table td {
+  padding: 0.45rem 0.32rem;
+  vertical-align: middle;
+}
+
+.buyer-products-table td.col-part-name {
+  min-width: 120px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.buyer-products-table .col-nowrap,
+.buyer-products-table .buyer-tag {
+  white-space: nowrap;
+}
+
+.buyer-products-table .buyer-tag {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* Solid row colours, so the pinned action cell matches its row */
+.buyer-products-table tbody tr {
+  background: #fff;
+  border-bottom: 1px solid var(--border-color);
+}
+.buyer-products-table tbody tr:hover { background: #f5f8ff; }
+.buyer-products-table tbody tr.selected { background: #eaf1ff; }
+
+/* Keep "Send Inquiry" in view if a narrow window makes the table scroll sideways */
+@media (min-width: 768px) {
+  .buyer-products-table .buyer-action-col {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+  }
+  .buyer-products-table td.buyer-action-col {
+    background: inherit;
+  }
+}
+
+/* Type-ahead list for manual stock entry (SuggestInput) */
+.suggest-input-list {
+  position: fixed;
+  z-index: 1200;
+  overflow-y: auto;
+  padding: 0.25rem 0;
+  background: #fff;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+}
+
+.suggest-input-option {
+  padding: 0.5rem 0.75rem;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggest-input-option.active {
+  background: rgba(37, 99, 235, 0.08);
+}
+
 /* Did You Mean */
 .did-you-mean {
   margin-top: 0.75rem;

@@ -12,7 +12,7 @@ export default function Navbar() {
 
   return (
     <nav className="navbar">
-      <Link to={user?.role === 'seller' || user?.role === 'provider' ? '/seller/dashboard' : user?.role === 'management' ? '/management/dashboard' : user?.role === 'admin' ? '/admin' : '/dashboard'} className="navbar-brand">
+      <Link to={!user ? '/' : user?.role === 'seller' || user?.role === 'provider' ? '/seller/dashboard' : user?.role === 'management' ? '/management/dashboard' : user?.role === 'admin' ? '/admin' : '/dashboard'} className="navbar-brand">
         <img
           src="/transparent_logo.png"
           alt="MarineStockHub"
@@ -29,9 +29,16 @@ export default function Navbar() {
             </span>
           </span>
         )}
-        <button className="btn btn-sm btn-secondary" onClick={handleLogout}>
-          Logout
-        </button>
+        {user ? (
+          <button className="btn btn-sm btn-secondary" onClick={handleLogout}>
+            Logout
+          </button>
+        ) : (
+          <>
+            <Link to="/login" className="btn btn-sm btn-secondary">Log in</Link>
+            <Link to="/buyer/register" className="btn btn-sm btn-primary">Register</Link>
+          </>
+        )}
       </div>
     </nav>
   );

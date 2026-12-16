@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import MarineNewsTicker from '../components/MarineNewsTicker';
 import UploadModal from '../components/UploadModal';
+import SuggestInput from '../components/SuggestInput';
 import SellerIntelligenceModal from '../components/SellerIntelligenceModal';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
@@ -787,6 +788,21 @@ export default function ProviderDashboard() {
     />
   );
 
+  // Same cell, with suggestions from everything already listed on the platform
+  const suggestInput = (id, field, placeholder) => {
+    const { category, brand, model_number, product_name } = editDataMap[id] || {};
+    return (
+      <SuggestInput
+        className="inline-edit-input"
+        field={field}
+        context={{ category, brand, model_number, product_name }}
+        placeholder={placeholder}
+        value={editDataMap[id]?.[field]}
+        onChange={value => handleBulkEditChange(id, field, value)}
+      />
+    );
+  };
+
   return (
     <>
       <Navbar />
@@ -1231,11 +1247,11 @@ export default function ProviderDashboard() {
                                     </td>
                                   );
                                 case 'category':
-                                  return <td key={key}>{editInput(product.id, 'category')}</td>;
+                                  return <td key={key}>{suggestInput(product.id, 'category')}</td>;
                                 case 'brand':
-                                  return <td key={key}>{editInput(product.id, 'brand')}</td>;
+                                  return <td key={key}>{suggestInput(product.id, 'brand')}</td>;
                                 case 'model_number':
-                                  return <td key={key}>{editInput(product.id, 'model_number')}</td>;
+                                  return <td key={key}>{suggestInput(product.id, 'model_number')}</td>;
                                 case 'serial_number':
                                   return <td key={key}>{editInput(product.id, 'serial_number')}</td>;
                                 case 'manufactured_at': {
@@ -1265,15 +1281,13 @@ export default function ProviderDashboard() {
                                 case 'product_name':
                                   return (
                                     <td key={key}>
-                                      <input className="inline-edit-input" placeholder="Enter part name"
-                                        value={editDataMap[product.id]?.product_name ?? ''}
-                                        onChange={e => handleBulkEditChange(product.id, 'product_name', e.target.value)} />
+                                      {suggestInput(product.id, 'product_name', 'Enter part name')}
                                     </td>
                                   );
                                 case 'part_number':
-                                  return <td key={key}>{editInput(product.id, 'part_number')}</td>;
+                                  return <td key={key}>{suggestInput(product.id, 'part_number')}</td>;
                                 case 'location':
-                                  return <td key={key}>{editInput(product.id, 'location')}</td>;
+                                  return <td key={key}>{suggestInput(product.id, 'location')}</td>;
                                 case 'quantity':
                                   return <td key={key}>{editInput(product.id, 'quantity', { width: '55px', textAlign: 'center' })}</td>;
                                 case 'service_type':

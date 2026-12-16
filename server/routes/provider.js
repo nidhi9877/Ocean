@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { sql } from '../db.js';
-import { authenticateToken } from '../middleware/auth.js';
+import { authenticateToken, optionalAuth } from '../middleware/auth.js';
 import { validateCompanyEmail } from '../utils/emailValidator.js';
 import jwt from 'jsonwebtoken';
 import { getFreezeStatus, getSellerStockStatus } from '../utils/sellerActivity.js';
 import { sendUnfreezeRequestAlert } from '../utils/email.js';
+import { SUGGEST_FIELDS, rankSuggestions } from '../utils/suggestions.js';
 
 const router = Router();
 
@@ -194,6 +195,40 @@ router.post('/register', authenticateToken, async (req, res) => {
 });
 
 // Bulk Insert Products for Provider
+// ─── GET /suggestions — type-ahead for manual stock entry ───────────────────────
+// Suggests values used by any seller's listings or any buyer's ship specifications.
+// The word list is kept in memory for a minute so each keystroke doesn't scan the tables.
+const SUGGEST_CACHE_MS = 60 * 1000;
+let suggestCache = null;
+function getSuggestRows() {
+  if (!suggestCache || Date.now() - suggestCache.at > SUGGEST_CACHE_MS) {
+    const rows = Promise.all([
+      sql`SELECT category, brand, model_number, part_number, product_name, location, COUNT(*)::int AS uses
+          FROM products GROUP BY 1, 2, 3, 4, 5, 6`,
+      sql`SELECT equipment AS category, manufacturer AS brand, model AS model_number, COUNT(*)::int AS uses
+          FROM buyer_specifications GROUP BY 1, 2, 3`,
+    ]).then(([products, specs]) => [...products, ...specs]);
+    const entry = { at: Date.now(), rows };
+    suggestCache = entry;
+    rows.catch(() => { if (suggestCache === entry) suggestCache = null; });
+  }
+  return suggestCache.rows;
+}
+
+router.get('/suggestions', authenticateToken, async (req, res) => {
+  if (req.user.role !== 'seller' && req.user.role !== 'provider') {
+    return res.status(403).json({ error: 'Suggestions are available for seller accounts only.' });
+  }
+  const { field, q } = req.query;
+  if (!Object.hasOwn(SUGGEST_FIELDS, field)) return res.status(400).json({ error: 'Unknown field' });
+  try {
+    res.json({ suggestions: rankSuggestions(await getSuggestRows(), field, String(q ?? '').slice(0, 100), req.query) });
+  } catch (error) {
+    console.error('Suggestions error:', error);
+    res.status(500).json({ error: 'Failed to load suggestions' });
+  }
+});
+
 router.post('/bulk-products', authenticateToken, async (req, res) => {
   try {
     const { products, department } = req.body;
@@ -298,8 +333,20 @@ router.get('/profile', authenticateToken, async (req, res) => {
   }
 });
 
+// The stock list is open to visitors, so only what the marketplace table shows leaves the
+// server. Seller identity and contact details go to signed-in buyers, who need them to
+// send an enquiry.
+const PUBLIC_PRODUCT_FIELDS = [
+  'id', 'provider_id', 'product_name', 'category', 'part_category', 'brand', 'model_number', 'part_number',
+  'location', 'quantity', 'service_type', 'payment_mode', 'equipment_condition', 'warranty',
+  'created_at', 'updated_at', 'last_updated', 'relevance_score',
+];
+const productsFor = (user, products) => user?.role === 'buyer'
+  ? products
+  : products.map(p => Object.fromEntries(PUBLIC_PRODUCT_FIELDS.filter(f => f in p).map(f => [f, p[f]])));
+
 // Fuzzy search products (typo-tolerant, like Elasticsearch)
-router.get('/products/search', async (req, res) => {
+router.get('/products/search', optionalAuth, async (req, res) => {
   try {
     const { q } = req.query;
     
@@ -357,15 +404,15 @@ router.get('/products/search', async (req, res) => {
       }
     }
 
-    res.json({ products, suggestions, didYouMean });
+    res.json({ products: productsFor(req.user, products), suggestions, didYouMean });
   } catch (error) {
     console.error('Fuzzy search error:', error);
     res.status(500).json({ error: 'Internal server error during search' });
   }
 });
 
-// Get all products (for buyers)
-router.get('/products', async (req, res) => {
+// Get all products (public; seller details for signed-in buyers only)
+router.get('/products', optionalAuth, async (req, res) => {
   try {
     const products = await sql`
       SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode, u.username as provider_username,
@@ -377,7 +424,7 @@ router.get('/products', async (req, res) => {
       ORDER BY p.created_at DESC
     `;
 
-    res.json({ products });
+    res.json({ products: productsFor(req.user, products) });
   } catch (error) {
     console.error('Products fetch error:', error);
     res.status(500).json({ error: 'Internal server error' });
