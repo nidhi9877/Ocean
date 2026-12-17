@@ -190,7 +190,7 @@ function AppRoutes() {
         path="/marketplace"
         element={
           user ? (
-            <Navigate to={isUserSeller ? '/seller/dashboard' : user.role === 'management' ? '/management/dashboard' : user.role === 'admin' ? '/admin' : '/dashboard'} replace />
+            <Navigate to={isUserSeller ? '/seller/dashboard' : user.role === 'management' ? '/management/dashboard' : user.role === 'admin' ? '/admin' : `/dashboard${window.location.search}`} replace />
           ) : (
             <BuyerDashboard />
           )

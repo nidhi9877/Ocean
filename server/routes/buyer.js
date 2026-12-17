@@ -2,9 +2,8 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { sendInquiryEmail, sendProviderNotification, sendBulkInquiryEmail, buildBulkInquiryDraft } from '../utils/email.js';
+import { sendInquiryEmail, sendProviderNotification, sendBulkInquiryEmail, buildBulkInquiryDraft, sendStockRequestAlert } from '../utils/email.js';
 import { debitWallet, creditWallet, getWalletSettings } from '../utils/wallet.js';
-import { buildMarketIntelligence } from '../utils/marketIntelligence.js';
 
 const router = Router();
 
@@ -14,21 +13,153 @@ router.use('/ships', authenticateToken, (req, res, next) => {
   next();
 });
 
-// ─── GET /marketplace-intelligence — "My Marketplace" for resellers ────────────
-router.get('/marketplace-intelligence', authenticateToken, async (req, res) => {
+// ─── /wishlist — "My Marketplace" for resellers ────────────────────────────────
+// The reseller counterpart of a ship's specifications: one list of Equipment /
+// Manufacturer / Model that the marketplace view is matched against.
+const WISHLIST_MAX = 1000;
+router.use('/wishlist', authenticateToken, (req, res, next) => {
   if (req.user.role !== 'reseller') return res.status(403).json({ error: 'My Marketplace is available for reseller accounts only.' });
+  next();
+});
+router.param('wishId', (req, res, next, id) => {
+  if (!/^\d{1,9}$/.test(id)) return res.status(400).json({ error: 'Invalid wish list item.' });
+  next();
+});
+
+// Returns the trimmed item, or null when it can't be saved
+const wishlistItem = (raw) => {
+  const text = (v) => (v === undefined || v === null ? '' : String(v).trim().replace(/\s+/g, ' '));
+  const item = { equipment: text(raw?.equipment), manufacturer: text(raw?.manufacturer), model: text(raw?.model) };
+  return item.equipment && Object.values(item).every(v => v.length <= 255) ? item : null;
+};
+
+router.get('/wishlist', async (req, res) => {
   try {
-    const products = await sql`
-      SELECT p.provider_id, p.product_name, p.category, p.brand, p.quantity, p.part_category
-      FROM products p
-      JOIN providers pr ON p.provider_id = pr.id
-      WHERE pr.frozen_at IS NULL
-      ORDER BY p.category, p.product_name
-    `;
-    res.json(buildMarketIntelligence(products));
+    res.json(await sql`SELECT id, equipment, manufacturer, model FROM reseller_wishlist WHERE user_id = ${req.user.id} ORDER BY id`);
   } catch (error) {
-    console.error('Error building marketplace intelligence:', error);
-    res.status(500).json({ error: 'Failed to load My Marketplace' });
+    console.error('Error loading wish list:', error);
+    res.status(500).json({ error: 'Failed to load your wish list.' });
+  }
+});
+
+// Adds one or many items; items already in the list are skipped
+router.post('/wishlist', async (req, res) => {
+  try {
+    const items = Array.isArray(req.body.items) ? req.body.items.map(wishlistItem) : [];
+    if (items.length === 0) return res.status(400).json({ error: 'No items provided.' });
+    if (items.includes(null)) return res.status(400).json({ error: 'Every item needs an equipment name, and each value can have at most 255 characters.' });
+    const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM reseller_wishlist WHERE user_id = ${req.user.id}`;
+    if (count + items.length > WISHLIST_MAX) return res.status(400).json({ error: `A wish list can have at most ${WISHLIST_MAX} items.` });
+
+    const added = await sql`
+      INSERT INTO reseller_wishlist (user_id, equipment, manufacturer, model)
+      SELECT ${req.user.id}::int, t.equipment, t.manufacturer, t.model
+      FROM unnest(${items.map(i => i.equipment)}::text[], ${items.map(i => i.manufacturer)}::text[], ${items.map(i => i.model)}::text[])
+        WITH ORDINALITY AS t(equipment, manufacturer, model, position)
+      ORDER BY t.position
+      ON CONFLICT DO NOTHING
+      RETURNING id, equipment, manufacturer, model
+    `;
+    res.status(201).json({ added });
+  } catch (error) {
+    console.error('Error adding to wish list:', error);
+    res.status(500).json({ error: 'Failed to add to your wish list.' });
+  }
+});
+
+router.put('/wishlist/:wishId', async (req, res) => {
+  try {
+    const item = wishlistItem(req.body);
+    if (!item) return res.status(400).json({ error: 'Enter an equipment name. Each value can have at most 255 characters.' });
+    const [updated] = await sql`
+      UPDATE reseller_wishlist SET equipment = ${item.equipment}, manufacturer = ${item.manufacturer}, model = ${item.model}
+      WHERE id = ${req.params.wishId}::int AND user_id = ${req.user.id}
+      RETURNING id, equipment, manufacturer, model
+    `;
+    if (!updated) return res.status(404).json({ error: 'This item is no longer in your wish list.' });
+    res.json(updated);
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'This item is already in your wish list.' });
+    console.error('Error updating wish list:', error);
+    res.status(500).json({ error: 'Failed to update your wish list.' });
+  }
+});
+
+router.delete('/wishlist/:wishId', async (req, res) => {
+  try {
+    await sql`DELETE FROM reseller_wishlist WHERE id = ${req.params.wishId}::int AND user_id = ${req.user.id}`;
+    res.json({ message: 'Removed from your wish list.' });
+  } catch (error) {
+    console.error('Error removing from wish list:', error);
+    res.status(500).json({ error: 'Failed to remove this item.' });
+  }
+});
+
+router.delete('/wishlist', async (req, res) => {
+  try {
+    await sql`DELETE FROM reseller_wishlist WHERE user_id = ${req.user.id}`;
+    res.json({ message: 'Wish list cleared.' });
+  } catch (error) {
+    console.error('Error clearing wish list:', error);
+    res.status(500).json({ error: 'Failed to clear your wish list.' });
+  }
+});
+
+// ─── /stock-requests — ask MarineStockHub for stock that isn't in the marketplace ──
+const MAX_OPEN_REQUESTS = 50;
+router.use('/stock-requests', authenticateToken, (req, res, next) => {
+  if (req.user.role !== 'buyer' && req.user.role !== 'reseller') return res.status(403).json({ error: 'Stock requests are available for buyer and reseller accounts only.' });
+  next();
+});
+
+// The user's own open requests, so the page can show what was already asked for
+router.get('/stock-requests', async (req, res) => {
+  try {
+    res.json(await sql`
+      SELECT id, item, manufacturer, model, search_query, created_at FROM stock_requests
+      WHERE user_id = ${req.user.id} AND status = 'open' ORDER BY id DESC
+    `);
+  } catch (error) {
+    console.error('Error loading stock requests:', error);
+    res.status(500).json({ error: 'Failed to load your stock requests.' });
+  }
+});
+
+router.post('/stock-requests', async (req, res) => {
+  try {
+    const text = (v) => (v === undefined || v === null ? '' : String(v).trim().replace(/[^\S\n]+/g, ' '));
+    const r = { item: text(req.body.item), manufacturer: text(req.body.manufacturer), model: text(req.body.model) };
+    const note = text(req.body.note).slice(0, 500) || null;
+    const searchQuery = text(req.body.search_query).slice(0, 255) || null;
+    if (!r.item) return res.status(400).json({ error: 'Enter the equipment or part you need.' });
+    if (Object.values(r).some(v => v.length > 255)) return res.status(400).json({ error: 'Equipment, manufacturer and model can have at most 255 characters each.' });
+    const quantity = text(req.body.quantity) === '' ? null : Number(req.body.quantity);
+    if (quantity !== null && !(Number.isInteger(quantity) && quantity >= 1 && quantity <= 1000000)) {
+      return res.status(400).json({ error: 'Enter the quantity as a whole number, or leave it empty.' });
+    }
+
+    const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM stock_requests WHERE user_id = ${req.user.id} AND status = 'open'`;
+    if (count >= MAX_OPEN_REQUESTS) return res.status(429).json({ error: `You already have ${MAX_OPEN_REQUESTS} open requests. Our team is working on them.` });
+
+    const [created] = await sql`
+      INSERT INTO stock_requests (user_id, item, manufacturer, model, quantity, note, search_query)
+      VALUES (${req.user.id}, ${r.item}, ${r.manufacturer}, ${r.model}, ${quantity}, ${note}, ${searchQuery})
+      ON CONFLICT DO NOTHING
+      RETURNING id, item, manufacturer, model, created_at
+    `;
+    if (!created) return res.status(409).json({ error: 'You have already requested this stock. Our team is working on it.' });
+
+    if (process.env.MANAGEMENT_NOTIFY_EMAIL) {
+      const [contact] = await sql`SELECT email, phone FROM buyers WHERE user_id = ${req.user.id}`;
+      sendStockRequestAlert({
+        to: process.env.MANAGEMENT_NOTIFY_EMAIL, username: req.user.username, role: req.user.role,
+        email: contact?.email, phone: contact?.phone, ...r, quantity, note, searchQuery,
+      }).catch(err => console.error('Stock request alert failed:', err.message));
+    }
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Error creating stock request:', error);
+    res.status(500).json({ error: 'Your request could not be sent. Please try again.' });
   }
 });
 

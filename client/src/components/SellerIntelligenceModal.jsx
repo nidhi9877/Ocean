@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
+import SoldItems, { soldSheet, soldThisMonth, unitsSold } from './SoldItems';
 
 const API = '/api';
 const fmt = (n) => Number(n || 0).toLocaleString();
@@ -38,14 +39,20 @@ function StatCard({ title, value, sub, color = 'var(--text-primary)', border = '
   );
 }
 
-export default function SellerIntelligenceModal({ token, onClose }) {
+export default function SellerIntelligenceModal({ token, canUndoSales, onStockChanged, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('spares');
+  const [sales, setSales] = useState([]);
+
+  const loadStock = () => axios.get(`${API}/provider/intelligence`, { headers: { Authorization: `Bearer ${token}` } })
+    .then(res => setData(res.data));
 
   useEffect(() => {
-    axios.get(`${API}/provider/intelligence`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(res => setData(res.data))
+    Promise.all([
+      loadStock(),
+      axios.get(`${API}/seller/sales`, { headers: { Authorization: `Bearer ${token}` } }).then(res => setSales(res.data.sales)),
+    ])
       .catch(err => toast.error(err.response?.data?.error || 'Failed to load Seller Intelligence.'))
       .finally(() => setLoading(false));
   }, [token]);
@@ -55,6 +62,12 @@ export default function SellerIntelligenceModal({ token, onClose }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+
+  const handleUndone = (saleId) => {
+    setSales(prev => prev.filter(s => s.id !== saleId));
+    onStockChanged();
+    loadStock().catch(() => {}); // the stock numbers above follow the returned item
+  };
 
   const downloadExcel = () => {
     const sheet = (rows, t) => XLSX.utils.json_to_sheet(rows.length ? rows.map((r, i) => ({
@@ -71,11 +84,12 @@ export default function SellerIntelligenceModal({ token, onClose }) {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, sheet(data.spares, 'spares'), 'Spares Demand Status');
     XLSX.utils.book_append_sheet(wb, sheet(data.sets, 'sets'), 'Complete Set Demand Status');
+    XLSX.utils.book_append_sheet(wb, soldSheet(sales), 'Sold Items');
     XLSX.writeFile(wb, `Seller_Intelligence_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   const s = data?.summary;
-  const rows = data ? data[tab] : [];
+  const rows = data?.[tab] || [];
   const cfg = TABS[tab];
 
   return (
@@ -115,21 +129,22 @@ export default function SellerIntelligenceModal({ token, onClose }) {
           ) : (
             <>
               {/* Top-line stock numbers (units) */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.85rem', marginBottom: '1.5rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '0.85rem', marginBottom: '1.5rem' }}>
                 <StatCard title="Total Complete Stock" value={s.total_units} sub="Spares + complete sets (new + refurbished)" color="var(--accent-primary)" border="rgba(37,99,235,0.3)" />
                 <StatCard title="New Spares" value={s.new_spares} sub="Units in stock" color="#059669" border="rgba(5,150,105,0.3)" />
                 <StatCard title="Refurbished Spares" value={s.refurbished_spares} sub="Units in stock" color="#d97706" border="rgba(217,119,6,0.3)" />
                 <StatCard title="New Complete Sets" value={s.new_sets} sub="Units in stock" color="#7c3aed" border="rgba(124,58,237,0.3)" />
                 <StatCard title="Refurbished Complete Sets" value={s.refurbished_sets} sub="Units in stock" color="#db2777" border="rgba(219,39,119,0.3)" />
+                <StatCard title="Items Sold" value={unitsSold(sales)} sub={`${fmt(unitsSold(soldThisMonth(sales)))} sold this month`} color="#047857" border="rgba(4,120,87,0.4)" />
               </div>
 
               {/* Tabs */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
                 <h4 style={{ fontSize: '0.95rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  Market Demand Status
+                  {tab === 'sold' ? 'Sold Items' : 'Market Demand Status'}
                 </h4>
                 <div role="tablist" style={{ display: 'flex', gap: '0.4rem', background: 'var(--bg-surface)', padding: '0.25rem', borderRadius: 'var(--radius-full)', border: '1px solid var(--border-color)' }}>
-                  {Object.entries(TABS).map(([key, t]) => {
+                  {[...Object.entries(TABS), ['sold', { label: 'Sold Items', gradient: 'linear-gradient(135deg, #047857, #059669)' }]].map(([key, t]) => {
                     const active = tab === key;
                     return (
                       <button
@@ -142,7 +157,7 @@ export default function SellerIntelligenceModal({ token, onClose }) {
                       >
                         <span>{t.label}</span>
                         <span style={{ background: active ? 'rgba(255,255,255,0.25)' : 'rgba(37,99,235,0.1)', color: active ? 'white' : 'var(--accent-primary)', padding: '0.1rem 0.5rem', borderRadius: '1rem', fontSize: '0.72rem', fontWeight: 700 }}>
-                          {data[key].length}
+                          {key === 'sold' ? sales.length : data[key].length}
                         </span>
                       </button>
                     );
@@ -150,7 +165,9 @@ export default function SellerIntelligenceModal({ token, onClose }) {
                 </div>
               </div>
 
-              {rows.length === 0 ? (
+              {tab === 'sold' ? (
+                <SoldItems sales={sales} token={token} canUndo={canUndoSales} onUndone={handleUndone} />
+              ) : rows.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '2.5rem', background: 'var(--bg-surface)', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-color)', color: 'var(--text-muted)' }}>
 
                   <p style={{ fontWeight: 500, color: 'var(--text-secondary)' }}>{cfg.empty}</p>

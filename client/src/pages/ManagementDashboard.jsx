@@ -8,6 +8,7 @@ import { DataTable, StatusPill, termsColumn, termsFields, termsLogColumns, STATU
 import SecondaryEmailField from '../components/SecondaryEmailField';
 import ApprovalQueue, { APPROVAL_SLA_HOURS, buildApprovalQueue, reviewAccount } from '../components/ApprovalQueue';
 import InactiveSellers from '../components/InactiveSellers';
+import StockRequests from '../components/StockRequests';
 import './ManagementDashboard.css';
 
 const API = '/api';
@@ -29,6 +30,7 @@ export default function ManagementDashboard() {
   const [inquiries, setInquiries] = useState([]);
   const [termsLog, setTermsLog] = useState([]);
   const [reactivationRequests, setReactivationRequests] = useState(0);
+  const [openStockRequests, setOpenStockRequests] = useState(0);
 
   const [drawer, setDrawer] = useState(null); // { kind: 'seller' | 'buyer', record }
 
@@ -124,6 +126,7 @@ export default function ManagementDashboard() {
   const nav = [
     { id: 'overview',  label: 'Overview' },
     { id: 'approvals', label: 'Approvals', badge: queue.length },
+    { id: 'requests',  label: 'Stock Requests', badge: openStockRequests },
     { id: 'sellers',   label: 'Sellers',   count: sellers.length },
     { id: 'inactive',  label: 'Inactive Sellers', badge: reactivationRequests },
     { id: 'buyers',    label: 'Buyers',    count: buyers.length },
@@ -201,6 +204,7 @@ export default function ManagementDashboard() {
               <p className="mg-subtitle">
                 {section === 'overview' && 'Marketplace health, growth and activity at a glance.'}
                 {section === 'approvals' && 'Review every new buyer and seller before they can access the marketplace.'}
+                {section === 'requests' && 'Stock that buyers and resellers searched for but could not find.'}
                 {section === 'sellers' && 'All registered seller companies, their catalogue and inquiry activity.'}
                 {section === 'inactive' && 'Sellers frozen for inactivity and their reactivation requests, plus sellers who have been warned.'}
                 {section === 'buyers' && 'All registered buyers, their fleet and purchasing activity.'}
@@ -227,6 +231,14 @@ export default function ManagementDashboard() {
                     <span> — {pendingSellers.length} seller{pendingSellers.length !== 1 ? 's' : ''}, {pendingBuyers.length} buyer{pendingBuyers.length !== 1 ? 's' : ''}{overdueCount ? `. ${overdueCount} waiting longer than ${APPROVAL_SLA_HOURS} hours.` : '.'}</span>
                   </div>
                   <button className="mg-btn mg-btn-primary" onClick={() => setSection('approvals')}>Review queue</button>
+                </div>
+              )}
+
+              {openStockRequests > 0 && (
+                <div className="mg-alert">
+                  <span className="mg-alert-icon" aria-hidden="true">i</span>
+                  <div><strong>{openStockRequests} new stock request{openStockRequests > 1 ? 's' : ''}</strong><span> — stock that buyers and resellers could not find.</span></div>
+                  <button className="mg-btn mg-btn-primary" onClick={() => setSection('requests')}>View requests</button>
                 </div>
               )}
 
@@ -347,6 +359,11 @@ export default function ManagementDashboard() {
           )}
 
           {/* ══ DIRECTORIES ══ */}
+          {/* Kept mounted so new stock requests are announced on every page */}
+          <div style={{ display: section === 'requests' ? 'block' : 'none' }}>
+            <StockRequests authH={authH} onCountChange={setOpenStockRequests} refreshKey={lastUpdated} />
+          </div>
+
           {/* Kept mounted so the sidebar badge shows pending reactivation requests */}
           <div style={{ display: section === 'inactive' ? 'block' : 'none' }}>
             <InactiveSellers authH={authH} onCountChange={setReactivationRequests} />

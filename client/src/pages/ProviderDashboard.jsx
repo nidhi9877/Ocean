@@ -6,6 +6,9 @@ import Navbar from '../components/Navbar';
 import MarineNewsTicker from '../components/MarineNewsTicker';
 import UploadModal from '../components/UploadModal';
 import SuggestInput from '../components/SuggestInput';
+import SoldModal from '../components/SoldModal';
+import ApplyAllBar from '../components/ApplyAllBar';
+import { APPLY_ALL_FIELDS, confirmOverwrite } from '../utils/applyAllFields';
 import SellerIntelligenceModal from '../components/SellerIntelligenceModal';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
@@ -180,6 +183,8 @@ export default function ProviderDashboard() {
   // Click outside spreadsheet — show save warning if edits are pending
   useEffect(() => {
     const handleClickOutside = (e) => {
+      // The suggestion list is drawn outside the sheet but belongs to its cells
+      if (e.target.closest?.('.suggest-input-list')) return;
       if (spreadsheetRef.current && !spreadsheetRef.current.contains(e.target)) {
         // Always deselect highlighted rows
         setSelectedIds([]);
@@ -482,6 +487,66 @@ export default function ProviderDashboard() {
     );
   };
 
+  // Drag over rows to select them. The dragged range is added to what was already selected, and
+  // the page scrolls when the mouse gets near the top or bottom of the window.
+  const draggedRowsRef = useRef(false); // true once a drag covered a second row, so its click is ignored
+  const stopRowDragRef = useRef(null);
+  useEffect(() => () => stopRowDragRef.current?.(), []);
+
+  const startRowDrag = (e, startIndex) => {
+    draggedRowsRef.current = false;
+    if (e.button !== 0 || editingIds.length > 0 || e.target.closest('button, input, select')) return;
+    stopRowDragRef.current?.();
+
+    const tbody = e.currentTarget.parentElement;
+    const ids = paginatedProducts.map(p => p.id);
+    const before = selectedIds;
+    let mouseY = e.clientY;
+    let lastIndex = startIndex;
+    let frame;
+
+    const update = () => {
+      const topEdge = 110, bottomEdge = window.innerHeight - 50; // the navbar covers the top
+      if (mouseY < topEdge) window.scrollBy({ top: -Math.min(16, (topEdge - mouseY) / 4), behavior: 'instant' });
+      else if (mouseY > bottomEdge) window.scrollBy({ top: Math.min(16, (mouseY - bottomEdge) / 4), behavior: 'instant' });
+
+      const below = [...tbody.rows].findIndex(row => mouseY < row.getBoundingClientRect().bottom);
+      const index = below === -1 ? ids.length - 1 : below;
+      if (index !== lastIndex) {
+        lastIndex = index;
+        draggedRowsRef.current = true;
+        const range = ids.slice(Math.min(startIndex, index), Math.max(startIndex, index) + 1);
+        setSelectedIds([...new Set([...before, ...range])]);
+      }
+      frame = requestAnimationFrame(update);
+    };
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', stop);
+      stopRowDragRef.current = null;
+    };
+    const move = (ev) => {
+      if (ev.buttons === 0) return stop(); // released outside the window
+      mouseY = ev.clientY;
+      if (frame === undefined && Math.abs(mouseY - e.clientY) > 4) frame = requestAnimationFrame(update);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', stop);
+    stopRowDragRef.current = stop;
+  };
+
+  // "Sold": the quantity is asked for in a window, then the list is updated to match
+  const [soldProducts, setSoldProducts] = useState(null); // products shown in the Mark as sold window
+  const handleSold = (sold) => {
+    const soldById = new Map(sold.map(s => [s.product_id, s.quantity]));
+    setProducts(prev => prev
+      .map(p => soldById.has(p.id) ? { ...p, quantity: (Number(p.quantity) || 0) - soldById.get(p.id), updated_at: new Date().toISOString() } : p)
+      .filter(p => !soldById.has(p.id) || p.quantity > 0));
+    setSelectedIds([]);
+    setSoldProducts(null);
+  };
+
   const deleteProduct = async (id) => {
     if (!window.confirm('Are you sure you want to delete this product?')) return;
     
@@ -591,6 +656,41 @@ export default function ProviderDashboard() {
     } catch (err) {
       console.error(err);
       toast.error('Failed to update equipment condition');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // "Apply all". While rows are being edited the value goes into the open cells and is stored
+  // by Save; otherwise it is saved straight away for the selected rows.
+  const applyAll = async (field, value, target) => {
+    if (editingIds.length > 0) {
+      const ids = target === 'page' ? editingOnPage : editingInView;
+      if (!confirmOverwrite(field, value, ids.map(id => editDataMap[id]?.[field.key]))) return;
+      setEditDataMap(prev => {
+        const next = { ...prev };
+        ids.forEach(id => { next[id] = { ...next[id], [field.key]: value }; });
+        return next;
+      });
+      toast.success(`${field.label} set to "${value}" in ${ids.length} row${ids.length === 1 ? '' : 's'}. Click Save to keep it.`);
+      return;
+    }
+
+    const selected = new Set(selectedIds);
+    if (!confirmOverwrite(field, value, products.filter(p => selected.has(p.id)).map(p => p[field.key]))) return;
+    const realIds = selectedIds.filter(id => !String(id).startsWith('temp_'));
+    setSaving(true);
+    try {
+      if (realIds.length > 0) {
+        await axios.post(`${API}/seller/products/apply-all`, { ids: realIds, field: field.key, value }, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      }
+      setProducts(prev => prev.map(p => selected.has(p.id) ? { ...p, [field.key]: value } : p));
+      toast.success(`${field.label} set to "${value}" for ${selected.size} row${selected.size === 1 ? '' : 's'}`);
+    } catch (err) {
+      console.error(err);
+      toast.error(err.response?.data?.error || `Failed to update ${field.label}`);
     } finally {
       setSaving(false);
     }
@@ -777,6 +877,19 @@ export default function ProviderDashboard() {
     const start = (currentPage - 1) * itemsPerPage;
     return filteredProducts.slice(start, start + itemsPerPage);
   }, [filteredProducts, currentPage]);
+
+  // Rows "Apply all" can fill: open rows on this page / in the current search, or the selected rows
+  const editingSet = new Set(editingIds);
+  const editingOnPage = paginatedProducts.filter(p => editingSet.has(p.id)).map(p => p.id);
+  const editingInView = filteredProducts.filter(p => editingSet.has(p.id)).map(p => p.id);
+  const applyTargets = editingIds.length > 0
+    ? [
+        editingOnPage.length > 0 && { key: 'page', label: `Apply to this page (${editingOnPage.length})` },
+        editingInView.length > editingOnPage.length && { key: 'all', label: `All pages (${editingInView.length})` },
+      ].filter(Boolean)
+    : selectedIds.length > 0
+      ? [{ key: 'selected', label: `Apply to ${selectedIds.length} selected` }]
+      : [];
 
   const editInput = (id, field, style = {}) => (
     <input
@@ -994,6 +1107,13 @@ export default function ProviderDashboard() {
                     <button className="reset-cols-btn" onClick={resetColumnOrder} title="Reset columns to the default order">
                       ↺ Reset Columns
                     </button>
+                    <ApplyAllBar
+                      fields={APPLY_ALL_FIELDS}
+                      targets={applyTargets}
+                      hint="Select rows below first"
+                      disabled={saving}
+                      onApply={applyAll}
+                    />
                     <input 
                       type="text" 
                       placeholder="Search parts, categories, brands..." 
@@ -1042,14 +1162,14 @@ export default function ProviderDashboard() {
                               >
                                 Clear
                               </button>
-                              {selectedIds.length < products.length && (
+                              {selectedIds.length < filteredProducts.length && (
                                 <button 
                                   type="button" 
                                   className="toolbar-btn toolbar-btn-subtle" 
-                                  onClick={() => setSelectedIds(products.map(p => p.id))}
-                                  title="Select all products"
+                                  onClick={() => setSelectedIds(filteredProducts.map(p => p.id))}
+                                  title="Select all products in the current view"
                                 >
-                                  Select All ({products.length})
+                                  Select All ({filteredProducts.length})
                                 </button>
                               )}
                             </div>
@@ -1147,6 +1267,14 @@ export default function ProviderDashboard() {
                               >
                                 Edit
                               </button>
+                              <button
+                                type="button"
+                                className="toolbar-btn toolbar-btn-success"
+                                onClick={() => setSoldProducts(products.filter(p => selectedIds.includes(p.id)))}
+                                title="Mark selected products as sold"
+                              >
+                                Sold
+                              </button>
                               <button 
                                 type="button" 
                                 className="toolbar-btn toolbar-btn-danger" 
@@ -1167,8 +1295,11 @@ export default function ProviderDashboard() {
                               Add Row
                             </button>
                             <div className="toolbar-separator" />
-                            <button className="toolbar-btn" onClick={() => setSelectedIds(products.map(p => p.id))}>
-                              Select All
+                            <button className="toolbar-btn" onClick={() => setSelectedIds(paginatedProducts.map(p => p.id))}>
+                              Select This Page ({paginatedProducts.length})
+                            </button>
+                            <button className="toolbar-btn" onClick={() => setSelectedIds(filteredProducts.map(p => p.id))}>
+                              Select All ({filteredProducts.length})
                             </button>
                           </>
                         )}
@@ -1176,7 +1307,7 @@ export default function ProviderDashboard() {
                     )}
 
                     <span className="toolbar-info">
-                      {selectedIds.length > 0 ? `${selectedIds.length} of ${products.length} selected` : `${products.length} rows`}
+                      {selectedIds.length > 0 ? '' : `${products.length} rows`}
                       {editingIds.length > 0 ? ` · ${editingIds.length} editing` : ''}
                     </span>
                   </div>
@@ -1190,7 +1321,7 @@ export default function ProviderDashboard() {
                         {columnOrder.map(key => (
                           <col key={key} style={{ width: PROVIDER_COL_DEFS[key]?.width + 'px' }} />
                         ))}
-                        <col style={{ width: '70px' }} />{/* Delete — fixed */}
+                        <col style={{ width: '125px' }} />{/* Sold / Delete — fixed */}
                       </colgroup>
                       <thead>
                         <tr>
@@ -1219,8 +1350,8 @@ export default function ProviderDashboard() {
                               </th>
                             );
                           })}
-                          {/* Delete header — fixed, not draggable */}
-                          <th style={{ textAlign: 'center', color: 'var(--danger)' }}>Delete</th>
+                          {/* Sold / Delete header — fixed, not draggable */}
+                          <th style={{ textAlign: 'center' }}>Sold / Delete</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1394,7 +1525,9 @@ export default function ProviderDashboard() {
                           <tr
                             key={product.id}
                             className={rowClasses}
+                            onMouseDown={(e) => startRowDrag(e, idx)}
                             onClick={(e) => {
+                              if (draggedRowsRef.current) return; // end of a drag, not a click
                               if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'BUTTON' && !isEditingThisRow) {
                                 handleSelect(product.id);
                               }
@@ -1405,8 +1538,12 @@ export default function ProviderDashboard() {
                             <td>{(currentPage - 1) * itemsPerPage + idx + 1}</td>
                             {/* Dynamic columns in user-defined order */}
                             {columnOrder.map(key => renderCell(key))}
-                            {/* Fixed delete cell */}
-                            <td style={{ textAlign: 'center', backgroundColor: '#fee2e2' }}>
+                            {/* Fixed sold / delete cell */}
+                            <td style={{ textAlign: 'center' }}>
+                              <button className="table-action-btn sold-btn"
+                                onClick={e => { e.stopPropagation(); setSoldProducts([product]); }}
+                                disabled={editingIds.length > 0}
+                                title={editingIds.length > 0 ? 'Save or cancel your edits first' : 'Mark as sold'}>Sold</button>
                               <button className="table-action-btn delete-btn"
                                 onClick={e => { e.stopPropagation(); deleteProduct(product.id); }}
                                 disabled={deleting} title="Delete row">Delete</button>
@@ -1468,7 +1605,7 @@ export default function ProviderDashboard() {
                     <span>
                       {selectedIds.length > 0
                         ? `${selectedIds.length} row${selectedIds.length > 1 ? 's' : ''} selected`
-                        : 'Click row to select · Double-click to edit'
+                        : 'Click or drag over rows to select · Double-click to edit'
                       }
                     </span>
                     <span>
@@ -1601,7 +1738,8 @@ export default function ProviderDashboard() {
           </>
         )}
       </div>
-      {showIntelligence && <SellerIntelligenceModal token={token} onClose={() => setShowIntelligence(false)} />}
+      {showIntelligence && <SellerIntelligenceModal token={token} canUndoSales={editingIds.length === 0} onStockChanged={fetchProfile} onClose={() => setShowIntelligence(false)} />}
+      {soldProducts && <SoldModal products={soldProducts} token={token} onClose={() => setSoldProducts(null)} onSold={handleSold} />}
     </>
   );
 }

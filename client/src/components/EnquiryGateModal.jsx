@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 
-// Shown when a visitor who isn't signed in tries to send an enquiry
-export default function EnquiryGateModal({ products, saved, onClose }) {
+// Shown when a visitor who isn't signed in tries to send an enquiry (products) or request stock (request)
+export default function EnquiryGateModal({ products = [], request, saved, onClose }) {
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -25,18 +25,24 @@ export default function EnquiryGateModal({ products, saved, onClose }) {
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
           <h3 id="enquiry-gate-title" style={{ fontFamily: "'Outfit',sans-serif", fontSize: '1.35rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-            Log in or register to send your enquiry
+            Log in or register to {request ? 'request this stock' : 'send your enquiry'}
           </h3>
           <button type="button" onClick={onClose} aria-label="Close" style={{ background: 'none', border: 'none', fontSize: '1.2rem', cursor: 'pointer', color: 'var(--text-muted)' }}>✕</button>
         </div>
 
         <div style={{ margin: '1rem 0', padding: '0.75rem 1rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', fontSize: '0.88rem' }}>
-          <strong>{products.length} product{products.length === 1 ? '' : 's'} selected:</strong>{' '}
-          <span style={{ color: 'var(--text-secondary)' }}>{names}{products.length > 3 && ` + ${products.length - 3} more`}</span>
+          {request ? (
+            <><strong>Stock needed:</strong>{' '}<span style={{ color: 'var(--text-secondary)' }}>{request.item}</span></>
+          ) : (
+            <>
+              <strong>{products.length} product{products.length === 1 ? '' : 's'} selected:</strong>{' '}
+              <span style={{ color: 'var(--text-secondary)' }}>{names}{products.length > 3 && ` + ${products.length - 3} more`}</span>
+            </>
+          )}
         </div>
 
         <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6, margin: '0 0 1.25rem' }}>
-          {saved && 'We will keep your selection on this device, ready to send once you log in. '}
+          {saved && `We will keep your ${request ? 'request' : 'selection'} on this device, ready to send once you log in. `}
           New buyer accounts are reviewed by our team, and we email you when yours is approved.
         </p>
 

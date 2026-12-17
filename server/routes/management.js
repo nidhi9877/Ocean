@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { sql } from '../db.js';
 import { authenticateToken, authenticateManagement, authenticateAdminOrManagement } from '../middleware/auth.js';
-import { sendAccountStatusEmail, sendAccountUnfrozenEmail } from '../utils/email.js';
+import { sendAccountStatusEmail, sendAccountUnfrozenEmail, sendStockFoundEmail } from '../utils/email.js';
 import { INACTIVITY_DAYS, GRACE_DAYS } from '../utils/sellerActivity.js';
 
 const router = Router();
@@ -369,6 +369,54 @@ router.put('/sellers/:id/unfreeze', ...guard, async (req, res) => {
   } catch (error) {
     console.error('Error unfreezing seller:', error);
     res.status(500).json({ error: 'Failed to reactivate seller' });
+  }
+});
+
+// Stock requests: what buyers and resellers couldn't find (open ones first)
+router.get('/stock-requests', ...guard, async (req, res) => {
+  try {
+    res.json(await sql`
+      SELECT r.id, r.item, r.manufacturer, r.model, r.quantity, r.note, r.search_query, r.status, r.created_at, r.resolved_at,
+             u.username, u.role, b.email, b.phone
+      FROM stock_requests r
+      JOIN users u ON u.id = r.user_id
+      LEFT JOIN LATERAL (SELECT email, phone FROM buyers WHERE user_id = u.id ORDER BY id LIMIT 1) b ON true
+      ORDER BY (r.status = 'open') DESC, r.id DESC
+      LIMIT 2000
+    `);
+  } catch (error) {
+    console.error('Error fetching stock requests:', error);
+    res.status(500).json({ error: 'Failed to load stock requests' });
+  }
+});
+
+// Marking a request as found tells the person who asked for it by email
+router.put('/stock-requests/:id', ...guard, async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!['open', 'found', 'closed'].includes(status) || !/^\d{1,9}$/.test(req.params.id)) return res.status(400).json({ error: 'Invalid request' });
+    const [r] = await sql`
+      UPDATE stock_requests r
+      SET status = ${status}, resolved_at = CASE WHEN ${status} = 'open' THEN NULL ELSE NOW() END
+      FROM users u
+      WHERE r.id = ${req.params.id}::int AND u.id = r.user_id AND r.status <> ${status}
+      RETURNING r.item, r.manufacturer, r.model, u.username, (SELECT email FROM buyers WHERE user_id = u.id ORDER BY id LIMIT 1) AS email
+    `;
+    if (!r) return res.status(409).json({ error: 'This request was already updated. Refresh the list.' });
+    if (status !== 'found') return res.json({ message: status === 'open' ? 'Request reopened.' : 'Request closed.' });
+
+    try {
+      if (!r.email) throw new Error('no email address on file');
+      await sendStockFoundEmail({ to: r.email, username: r.username, item: r.item, manufacturer: r.manufacturer, model: r.model });
+      res.json({ message: `Marked as found. @${r.username} has been emailed.` });
+    } catch (err) {
+      console.error('Stock found email failed:', err.message);
+      res.json({ emailFailed: true, message: `Marked as found, but the email to @${r.username} could not be sent. Please contact them directly.` });
+    }
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'This user already has another open request for the same item.' });
+    console.error('Error updating stock request:', error);
+    res.status(500).json({ error: 'Failed to update this request' });
   }
 });
 

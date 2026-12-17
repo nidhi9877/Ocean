@@ -4,6 +4,9 @@ import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import SuggestInput from '../components/SuggestInput';
+import ApplyAllBar from '../components/ApplyAllBar';
+import { APPLY_ALL_FIELDS, confirmOverwrite } from '../utils/applyAllFields';
+import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
@@ -11,6 +14,25 @@ import 'jspdf-autotable';
 const API = '/api';
 
 const DEFAULT_ROWS = 5;
+
+// products column → field name used by the rows of this sheet
+const ROW_FIELDS = {
+  category: 'equipment',
+  brand: 'manufacturer',
+  model_number: 'modelNumber',
+  manufactured_at: 'yearOfManufacturer',
+  location: 'stockLocation',
+  quantity: 'qunatity',
+  service_type: 'serviceType',
+  payment_mode: 'paymentMode',
+  equipment_condition: 'condition',
+  warranty: 'warranty',
+};
+const SHEET_FIELDS = APPLY_ALL_FIELDS.filter(f => ROW_FIELDS[f.key]);
+
+// A row counts as a product once the seller has typed something that identifies it.
+// Values that only came from "Apply all" don't count, so untouched rows are never submitted.
+const isFilled = (row) => ['equipment', 'manufacturer', 'modelNumber', 'partName', 'partNumer'].some(f => row[f] && !row.applied[f]);
 
 export default function AddBulkData() {
   const { token, user } = useAuth();
@@ -22,6 +44,7 @@ export default function AddBulkData() {
   const [success, setSuccess] = useState('');
 
   const [rows, setRows] = useState([]);
+  const [selectedRows, setSelectedRows] = useState([]); // srNo of ticked rows
 
   useEffect(() => {
     fetchProfile();
@@ -57,14 +80,29 @@ export default function AddBulkData() {
     stockLocation: '',
     qunatity: '',
     serviceType: '',
+    paymentMode: 'pre-payment',
+    condition: 'New',
+    warranty: '',
+    applied: {},
     mail: p ? p.email : user?.email || '',
   });
 
   const handleRowChange = (index, field, value) => {
     const updated = [...rows];
-    updated[index][field] = value;
+    updated[index] = { ...updated[index], [field]: value, applied: { ...updated[index].applied, [field]: false } };
     setRows(updated);
   };
+
+  // Fills the ticked rows, or every row when none are ticked
+  const isTarget = (row) => selectedRows.length === 0 || selectedRows.includes(row.srNo);
+  const applyAll = (field, value) => {
+    const rowField = ROW_FIELDS[field.key];
+    const targets = rows.filter(isTarget);
+    if (!confirmOverwrite(field, value, targets.map(r => r[rowField]))) return;
+    setRows(rows.map(r => isTarget(r) ? { ...r, [rowField]: value, applied: { ...r.applied, [rowField]: true } } : r));
+    toast.success(`${field.label} set to "${value}" in ${targets.length} row${targets.length === 1 ? '' : 's'}`);
+  };
+  const toggleRow = (srNo) => setSelectedRows(prev => prev.includes(srNo) ? prev.filter(n => n !== srNo) : [...prev, srNo]);
 
   const addMoreRows = () => {
     const newRows = Array.from({ length: 3 }, (_, i) => getEmptyRow(rows.length + i + 1, provider));
@@ -79,7 +117,7 @@ export default function AddBulkData() {
     // Filter out completely empty rows, and skip rows with zero/missing qunatity
     const validRows = [];
     for (const r of rows) {
-      const hasAnyData = r.equipment || r.manufacturer || r.modelNumber || r.partName || r.partNumer;
+      const hasAnyData = isFilled(r);
       const qty = Number(r.qunatity);
       if (hasAnyData && qty > 0) {
         if (!r.serviceType) {
@@ -98,6 +136,9 @@ export default function AddBulkData() {
           quantity: r.qunatity,
           email: r.mail,
           serviceType: r.serviceType,
+          payment_mode: r.paymentMode,
+          equipmentCondition: r.condition,
+          warranty: r.warranty,
           // Default empty fields for old required ones just in case
           companyName: provider ? provider.company_name : '',
           productId: '',
@@ -130,7 +171,7 @@ export default function AddBulkData() {
   };
 
   const getExportData = () => {
-    return rows.filter(r => r.equipment || r.manufacturer || r.modelNumber || r.partName || r.partNumer).map(r => [
+    return rows.filter(isFilled).map(r => [
       r.equipment || '',
       r.manufacturer || '',
       r.modelNumber || '',
@@ -140,6 +181,9 @@ export default function AddBulkData() {
       r.stockLocation || '',
       r.qunatity || 0,
       r.serviceType || 'Supply',
+      r.paymentMode || 'pre-payment',
+      r.condition || 'New',
+      r.warranty || '',
       r.mail || ''
     ]);
   };
@@ -147,7 +191,7 @@ export default function AddBulkData() {
   const downloadCSV = () => {
     const data = getExportData();
     if (data.length === 0) return alert('No data to download');
-    const headers = ['Equipment', 'Manufacturer', 'Model number', 'Authorization', 'Part Name', 'Part Numer', 'Stock location', 'Qunatity', 'Service Type', 'Mail'];
+    const headers = ['Equipment', 'Manufacturer', 'Model number', 'Authorization', 'Part Name', 'Part Numer', 'Stock location', 'Qunatity', 'Service Type', 'Payment Mode', 'Condition', 'Warranty', 'Mail'];
     const csvContent = [
       headers.join(','),
       ...data.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
@@ -165,7 +209,7 @@ export default function AddBulkData() {
   const downloadExcel = () => {
     const data = getExportData();
     if (data.length === 0) return alert('No data to download');
-    const headers = ['Equipment', 'Manufacturer', 'Model number', 'Authorization', 'Part Name', 'Part Numer', 'Stock location', 'Qunatity', 'Service Type', 'Mail'];
+    const headers = ['Equipment', 'Manufacturer', 'Model number', 'Authorization', 'Part Name', 'Part Numer', 'Stock location', 'Qunatity', 'Service Type', 'Payment Mode', 'Condition', 'Warranty', 'Mail'];
     const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Manual Entry");
@@ -175,8 +219,8 @@ export default function AddBulkData() {
   const downloadPDF = () => {
     const data = getExportData();
     if (data.length === 0) return alert('No data to download');
-    const doc = new jsPDF();
-    const headers = [['Equipment', 'Manufacturer', 'Model', 'Authorization', 'Part Name', 'Part No.', 'Location', 'Qty', 'Service', 'Mail']];
+    const doc = new jsPDF({ orientation: 'landscape' });
+    const headers = [['Equipment', 'Manufacturer', 'Model', 'Authorization', 'Part Name', 'Part No.', 'Location', 'Qty', 'Service', 'Payment', 'Condition', 'Warranty', 'Mail']];
     doc.autoTable({
       head: headers,
       body: data,
@@ -235,16 +279,31 @@ export default function AddBulkData() {
           {loading ? (
             <div className="spinner" style={{ margin: '2rem auto', width: '40px', height: '40px' }}></div>
           ) : (
+            <>
+            <div style={{ marginBottom: '1rem' }}>
+              <ApplyAllBar
+                fields={SHEET_FIELDS}
+                targets={[{ key: 'rows', label: selectedRows.length > 0 ? `Apply to ${selectedRows.length} ticked row${selectedRows.length === 1 ? '' : 's'}` : `Apply to all ${rows.length} rows` }]}
+                disabled={submitting}
+                onApply={applyAll}
+              />
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: '0.4rem 0 0' }}>
+                Choose a column, enter the value once and apply it to every row. Tick rows to fill only those.
+              </p>
+            </div>
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '1rem', gap: '1rem', flexWrap: 'wrap' }}>
-                <label style={{ fontWeight: '600', color: 'var(--text-primary)' }}>Master Service Type:</label>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRows(rows.map(r => ({ ...r, serviceType: 'Supply' })))}>Select All: Supply</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRows(rows.map(r => ({ ...r, serviceType: 'Supply and Service' })))}>Select All: Supply and Service</button>
-              </div>
               <div style={{ overflowX: 'auto', marginBottom: '1.5rem' }}>
-                <table className="data-table" style={{ minWidth: '1500px' }}>
+                <table className="data-table" style={{ minWidth: '1880px' }}>
                   <thead>
                     <tr>
+                      <th style={{ ...tdStyle, textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          aria-label="Tick all rows"
+                          checked={rows.length > 0 && selectedRows.length === rows.length}
+                          onChange={e => setSelectedRows(e.target.checked ? rows.map(r => r.srNo) : [])}
+                        />
+                      </th>
                       <th style={tdStyle}>Sr.</th>
                       <th style={tdStyle}>Equipment</th>
                       <th style={tdStyle}>Manufacturer</th>
@@ -255,12 +314,18 @@ export default function AddBulkData() {
                       <th style={tdStyle}>Stock location</th>
                       <th style={tdStyle}>Qunatity *</th>
                       <th style={tdStyle}>Service Type</th>
+                      <th style={tdStyle}>Payment Mode</th>
+                      <th style={tdStyle}>Condition</th>
+                      <th style={tdStyle}>Warranty</th>
                       <th style={tdStyle}>Mail</th>
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((row, index) => (
                       <tr key={index}>
+                        <td style={{ ...tdStyle, textAlign: 'center' }}>
+                          <input type="checkbox" aria-label={`Tick row ${row.srNo}`} checked={selectedRows.includes(row.srNo)} onChange={() => toggleRow(row.srNo)} />
+                        </td>
                         <td style={{ ...tdStyle, color: 'var(--text-muted)', fontSize: '0.8rem', textAlign: 'center' }}>{row.srNo}</td>
                         <td style={tdStyle}>
                           {suggestCell(row, index, 'equipment', 'category')}
@@ -306,6 +371,21 @@ export default function AddBulkData() {
                             <option value="Supply">Supply</option>
                             <option value="Supply and Service">Supply and Service</option>
                           </select>
+                        </td>
+                        <td style={tdStyle}>
+                          <select style={inputStyle} value={row.paymentMode} onChange={e => handleRowChange(index, 'paymentMode', e.target.value)}>
+                            <option value="pre-payment">pre-payment</option>
+                            <option value="credit">credit</option>
+                          </select>
+                        </td>
+                        <td style={tdStyle}>
+                          <select style={inputStyle} value={row.condition} onChange={e => handleRowChange(index, 'condition', e.target.value)}>
+                            <option value="New">New</option>
+                            <option value="Refurbished">Refurbished</option>
+                          </select>
+                        </td>
+                        <td style={tdStyle}>
+                          <input style={inputStyle} placeholder="e.g. 2 Years" maxLength={100} value={row.warranty} onChange={e => handleRowChange(index, 'warranty', e.target.value)} />
                         </td>
                         <td style={tdStyle}>
                           <input style={inputStyle} type="email" value={row.mail} onChange={e => handleRowChange(index, 'mail', e.target.value)} />
@@ -357,6 +437,7 @@ export default function AddBulkData() {
                 </button>
               </div>
             </form>
+            </>
           )}
         </div>
       </div>

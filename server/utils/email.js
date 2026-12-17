@@ -915,3 +915,40 @@ export async function sendUnfreezeRequestAlert({ to, username, companyName, note
   const { error } = await sendMail({ from: SYSTEM_FROM, to, subject: `Reactivation request: ${companyName || username}`, html });
   if (error) throw new Error(`Email delivery failed: ${error.message}`);
 }
+
+// ─── Stock requests ─────────────────────────────────────────────────────────────
+const stockName = ({ item, manufacturer, model }) => [item, manufacturer, model].filter(Boolean).join(' · ');
+
+// A buyer / reseller asked for stock that isn't in the marketplace
+export async function sendStockRequestAlert({ to, username, role, email, phone, item, manufacturer, model, quantity, note, searchQuery }) {
+  if (!to) return;
+  const details = [
+    ['Needed', item], ['Manufacturer', manufacturer], ['Model', model], ['Quantity', quantity],
+    ['Note', note], ['Searched for', searchQuery], ['Email', email], ['Phone', phone],
+  ].filter(([, v]) => v).map(([label, v]) => `<strong>${label}:</strong> ${escapeHtml(v)}`).join('<br>');
+  const html = buildSimpleEmailHTML({
+    heading: 'New stock request',
+    paragraphs: [`<strong>@${escapeHtml(username)}</strong> (${escapeHtml(role)}) couldn't find this stock on MarineStockHub and has requested it.`, details],
+    ctaLabel: 'Open Management Console',
+    ctaUrl: `${FRONTEND_URL}/management/dashboard`,
+  });
+  const subject = `Stock request: ${stockName({ item, manufacturer, model })}`.replace(/\s+/g, ' ').slice(0, 200);
+  const { error } = await sendMail({ from: SYSTEM_FROM, to, subject, html });
+  if (error) throw new Error(`Email delivery failed: ${error.message}`);
+}
+
+// Tells the person who asked that management found the stock
+export async function sendStockFoundEmail({ to, username, item, manufacturer, model }) {
+  const html = buildSimpleEmailHTML({
+    heading: 'We found the stock you requested',
+    paragraphs: [
+      `Hello ${escapeHtml(username)},`,
+      `Good news: <strong>${escapeHtml(stockName({ item, manufacturer, model }))}</strong>, which you requested on MarineStockHub, is now available.`,
+      'Open the marketplace to view it and send your enquiry.',
+    ],
+    ctaLabel: 'View Stock',
+    ctaUrl: `${FRONTEND_URL}/marketplace?q=${encodeURIComponent(item)}`,
+  });
+  const { error } = await sendMail({ from: SYSTEM_FROM, to, subject: 'The stock you requested is now available', html });
+  if (error) throw new Error(`Email delivery failed: ${error.message}`);
+}

@@ -143,6 +143,53 @@ export async function initDatabase() {
       )
     `;
 
+    // Items a seller marked as sold. snapshot is the full product row at that moment, so the
+    // history survives the listing being removed and a wrong click can be undone.
+    await sql`
+      CREATE TABLE IF NOT EXISTS product_sales (
+        id SERIAL PRIMARY KEY,
+        provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+        product_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        snapshot JSONB NOT NULL,
+        sold_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+    await sql`CREATE INDEX IF NOT EXISTS idx_product_sales_provider ON product_sales (provider_id, sold_at DESC)`;
+
+    // Reseller "My Marketplace" wish list: the equipment a reseller wants to see stock for.
+    // Empty manufacturer / model means any.
+    await sql`
+      CREATE TABLE IF NOT EXISTS reseller_wishlist (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        equipment VARCHAR(255) NOT NULL,
+        manufacturer VARCHAR(255) NOT NULL DEFAULT '',
+        model VARCHAR(255) NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `;
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_reseller_wishlist_item ON reseller_wishlist (user_id, LOWER(equipment), LOWER(manufacturer), LOWER(model))`;
+
+    // Stock a buyer or reseller looked for and couldn't find, for the MarineStockHub team to source
+    await sql`
+      CREATE TABLE IF NOT EXISTS stock_requests (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        item VARCHAR(255) NOT NULL,
+        manufacturer VARCHAR(255) NOT NULL DEFAULT '',
+        model VARCHAR(255) NOT NULL DEFAULT '',
+        quantity INTEGER CHECK (quantity > 0),
+        note TEXT,
+        search_query VARCHAR(255),
+        status VARCHAR(20) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'found', 'closed')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        resolved_at TIMESTAMPTZ
+      )
+    `;
+    // One open request per user for the same item
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_requests_open ON stock_requests (user_id, LOWER(item), LOWER(manufacturer), LOWER(model)) WHERE status = 'open'`;
+
     // Password reset tokens — only the SHA-256 hash of the token is stored
     await sql`
       CREATE TABLE IF NOT EXISTS password_resets (
