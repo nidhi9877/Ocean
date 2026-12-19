@@ -32,6 +32,10 @@ export const STATUS_META = {
   approved: { icon: '✓',  label: 'Approved' },
   rejected: { icon: '✕',  label: 'Rejected' },
   accepted: { icon: '✓',  label: 'Accepted' },
+  // Stock requests
+  open:     { label: 'New' },
+  found:    { label: 'Stock found' },
+  closed:   { label: 'Closed' },
 };
 
 export function StatusPill({ status }) {
@@ -60,6 +64,7 @@ export function DataTable({ rows, columns, searchKeys, statusOptions, statusKey 
   const [status, setStatus] = useState('all');
   const [sort, setSort] = useState({ key: defaultSort, dir: 'desc' });
   const [page, setPage] = useState(1);
+  const shownColumns = columns.filter(c => !c.hidden); // hidden: only in the CSV export
 
   const counts = useMemo(() => rows.reduce((acc, r) => ({ ...acc, [r[statusKey]]: (acc[r[statusKey]] || 0) + 1 }), {}), [rows, statusKey]);
 
@@ -112,7 +117,7 @@ export function DataTable({ rows, columns, searchKeys, statusOptions, statusKey 
         <table className="mg-table">
           <thead>
             <tr>
-              {columns.map(c => (
+              {shownColumns.map(c => (
                 <th key={c.key} onClick={() => c.sortable !== false && toggleSort(c.key)} className={c.sortable !== false ? 'sortable' : ''} style={{ textAlign: c.align || 'left' }}>
                   {c.label}{sort.key === c.key && <span className="mg-sort">{sort.dir === 'asc' ? '▲' : '▼'}</span>}
                 </th>
@@ -121,10 +126,10 @@ export function DataTable({ rows, columns, searchKeys, statusOptions, statusKey 
           </thead>
           <tbody>
             {visible.length === 0 ? (
-              <tr><td colSpan={columns.length} className="mg-empty">{emptyText || 'No records match your filters.'}</td></tr>
+              <tr><td colSpan={shownColumns.length} className="mg-empty">{emptyText || 'No records match your filters.'}</td></tr>
             ) : visible.map((r, i) => (
               <tr key={r.id ?? i} onClick={onRowClick ? () => onRowClick(r) : undefined} className={onRowClick ? 'clickable' : ''}>
-                {columns.map(c => <td key={c.key} style={{ textAlign: c.align || 'left' }}>{c.render ? c.render(r) : (r[c.key] ?? '—')}</td>)}
+                {shownColumns.map(c => <td key={c.key} style={{ textAlign: c.align || 'left' }}>{c.render ? c.render(r) : (r[c.key] ?? '—')}</td>)}
               </tr>
             ))}
           </tbody>

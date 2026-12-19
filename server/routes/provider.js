@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { sql } from '../db.js';
-import { authenticateToken } from '../middleware/auth.js';
+import { authenticateToken, optionalAuth } from '../middleware/auth.js';
 import { validateCompanyEmail } from '../utils/emailValidator.js';
 import jwt from 'jsonwebtoken';
 import { getFreezeStatus, getSellerStockStatus } from '../utils/sellerActivity.js';
 import { sendUnfreezeRequestAlert } from '../utils/email.js';
+import { SUGGEST_FIELDS, rankSuggestions } from '../utils/suggestions.js';
 
 const router = Router();
 
@@ -194,6 +195,42 @@ router.post('/register', authenticateToken, async (req, res) => {
 });
 
 // Bulk Insert Products for Provider
+// ─── GET /suggestions — type-ahead for manual stock entry ───────────────────────
+// Suggests values used by any seller's listings or any buyer's ship specifications.
+// Resellers (wish list entry) are offered values from listings only.
+// The word list is kept in memory for a minute so each keystroke doesn't scan the tables.
+const SUGGEST_CACHE_MS = 60 * 1000;
+let suggestCache = null;
+function getSuggestRows() {
+  if (!suggestCache || Date.now() - suggestCache.at > SUGGEST_CACHE_MS) {
+    const rows = Promise.all([
+      sql`SELECT category, brand, model_number, part_number, product_name, location, COUNT(*)::int AS uses
+          FROM products GROUP BY 1, 2, 3, 4, 5, 6`,
+      sql`SELECT equipment AS category, manufacturer AS brand, model AS model_number, COUNT(*)::int AS uses
+          FROM buyer_specifications GROUP BY 1, 2, 3`,
+    ]).then(([products, specs]) => ({ products, all: [...products, ...specs] }));
+    const entry = { at: Date.now(), rows };
+    suggestCache = entry;
+    rows.catch(() => { if (suggestCache === entry) suggestCache = null; });
+  }
+  return suggestCache.rows;
+}
+
+router.get('/suggestions', authenticateToken, async (req, res) => {
+  if (!['seller', 'provider', 'reseller'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Suggestions are available for seller and reseller accounts only.' });
+  }
+  const { field, q } = req.query;
+  if (!Object.hasOwn(SUGGEST_FIELDS, field)) return res.status(400).json({ error: 'Unknown field' });
+  try {
+    const rows = await getSuggestRows();
+    res.json({ suggestions: rankSuggestions(req.user.role === 'reseller' ? rows.products : rows.all, field, String(q ?? '').slice(0, 100), req.query) });
+  } catch (error) {
+    console.error('Suggestions error:', error);
+    res.status(500).json({ error: 'Failed to load suggestions' });
+  }
+});
+
 router.post('/bulk-products', authenticateToken, async (req, res) => {
   try {
     const { products, department } = req.body;
@@ -238,7 +275,7 @@ router.post('/bulk-products', authenticateToken, async (req, res) => {
             ${p.additionalInfo || null},
             ${p.mediaLink || null},
             ${p.equipmentCondition || p.equipment_condition || 'New'},
-            ${p.serviceType || 'Supply'},
+            ${p.serviceType || p.service_type || 'Supply'},
             ${p.payment_mode || 'pre-payment'},
             ${department || null},
             ${p.warranty || null},
@@ -298,8 +335,20 @@ router.get('/profile', authenticateToken, async (req, res) => {
   }
 });
 
+// The stock list is open to visitors, so only what the marketplace table shows leaves the
+// server. Seller identity and contact details go to signed-in buyers, who need them to
+// send an enquiry.
+const PUBLIC_PRODUCT_FIELDS = [
+  'id', 'provider_id', 'product_name', 'category', 'part_category', 'brand', 'model_number', 'part_number',
+  'location', 'quantity', 'service_type', 'payment_mode', 'equipment_condition', 'warranty',
+  'created_at', 'updated_at', 'last_updated', 'relevance_score',
+];
+const productsFor = (user, products) => user?.role === 'buyer'
+  ? products
+  : products.map(p => Object.fromEntries(PUBLIC_PRODUCT_FIELDS.filter(f => f in p).map(f => [f, p[f]])));
+
 // Fuzzy search products (typo-tolerant, like Elasticsearch)
-router.get('/products/search', async (req, res) => {
+router.get('/products/search', optionalAuth, async (req, res) => {
   try {
     const { q } = req.query;
     
@@ -357,15 +406,15 @@ router.get('/products/search', async (req, res) => {
       }
     }
 
-    res.json({ products, suggestions, didYouMean });
+    res.json({ products: productsFor(req.user, products), suggestions, didYouMean });
   } catch (error) {
     console.error('Fuzzy search error:', error);
     res.status(500).json({ error: 'Internal server error during search' });
   }
 });
 
-// Get all products (for buyers)
-router.get('/products', async (req, res) => {
+// Get all products (public; seller details for signed-in buyers only)
+router.get('/products', optionalAuth, async (req, res) => {
   try {
     const products = await sql`
       SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode, u.username as provider_username,
@@ -377,7 +426,7 @@ router.get('/products', async (req, res) => {
       ORDER BY p.created_at DESC
     `;
 
-    res.json({ products });
+    res.json({ products: productsFor(req.user, products) });
   } catch (error) {
     console.error('Products fetch error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -549,14 +598,6 @@ router.post('/products/bulk-update-service-type', authenticateToken, async (req,
     const providerId = existingProvider[0].id;
 
     await sql`UPDATE products SET service_type = ${serviceType}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${providerId}`;
-    if (products.some(p => !p.id || String(p.id).startsWith('temp_'))) {
-      await sql`
-        UPDATE providers
-        SET has_uploaded_stock = TRUE,
-            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
-        WHERE id = ${providerId}
-      `;
-    }
 
     res.json({ message: 'Products updated successfully' });
   } catch (error) {
@@ -577,14 +618,6 @@ router.post('/products/bulk-update-payment-mode', authenticateToken, async (req,
     const providerId = existingProvider[0].id;
 
     await sql`UPDATE products SET payment_mode = ${paymentMode}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${providerId}`;
-    if (products.some(p => !p.id || String(p.id).startsWith('temp_'))) {
-      await sql`
-        UPDATE providers
-        SET has_uploaded_stock = TRUE,
-            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
-        WHERE id = ${providerId}
-      `;
-    }
 
     res.json({ message: 'Products updated successfully' });
   } catch (error) {
@@ -605,18 +638,141 @@ router.post('/products/bulk-update-condition', authenticateToken, async (req, re
     const providerId = existingProvider[0].id;
 
     await sql`UPDATE products SET equipment_condition = ${condition}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${providerId}`;
-    if (products.some(p => !p.id || String(p.id).startsWith('temp_'))) {
-      await sql`
-        UPDATE providers
-        SET has_uploaded_stock = TRUE,
-            inventory_verified_at = COALESCE(inventory_verified_at, NOW())
-        WHERE id = ${providerId}
-      `;
-    }
 
     res.json({ message: 'Products updated successfully' });
   } catch (error) {
     console.error('Bulk update condition error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// "Apply all": set one column to the same value on many of the seller's products
+const oneOf = (...options) => (v) => options.includes(v);
+const textUpTo = (max) => (v) => v.length <= max;
+const APPLY_ALL = {
+  warranty:            { ok: textUpTo(100), run: (v, ids, pid) => sql`UPDATE products SET warranty = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  location:            { ok: textUpTo(255), run: (v, ids, pid) => sql`UPDATE products SET location = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  quantity:            { ok: (v) => /^[1-9]\d{0,8}$/.test(v), run: (v, ids, pid) => sql`UPDATE products SET quantity = ${Number(v)}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  manufactured_at:     { ok: oneOf('Yes', 'No'), run: (v, ids, pid) => sql`UPDATE products SET manufactured_at = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  service_type:        { ok: oneOf('Supply', 'Supply and Service'), run: (v, ids, pid) => sql`UPDATE products SET service_type = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  payment_mode:        { ok: oneOf('pre-payment', 'credit'), run: (v, ids, pid) => sql`UPDATE products SET payment_mode = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  equipment_condition: { ok: oneOf('New', 'Refurbished'), run: (v, ids, pid) => sql`UPDATE products SET equipment_condition = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  part_category:       { ok: oneOf('Spare Part', 'Complete Set'), run: (v, ids, pid) => sql`UPDATE products SET part_category = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  department:          { ok: textUpTo(255), run: (v, ids, pid) => sql`UPDATE products SET department = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  category:            { ok: textUpTo(100), run: (v, ids, pid) => sql`UPDATE products SET category = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  brand:               { ok: textUpTo(100), run: (v, ids, pid) => sql`UPDATE products SET brand = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  model_number:        { ok: textUpTo(100), run: (v, ids, pid) => sql`UPDATE products SET model_number = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+};
+
+router.post('/products/apply-all', authenticateToken, async (req, res) => {
+  try {
+    const { ids, field } = req.body;
+    const value = String(req.body.value ?? '').trim();
+    if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'No product IDs provided' });
+    const column = Object.hasOwn(APPLY_ALL, field) ? APPLY_ALL[field] : null;
+    if (!column) return res.status(400).json({ error: 'This column cannot be filled for all rows' });
+    if (!value || !column.ok(value)) return res.status(400).json({ error: 'Please enter a valid value' });
+
+    const [provider] = await sql`SELECT id FROM providers WHERE user_id = ${req.user.id}`;
+    if (!provider) return res.status(404).json({ error: 'Seller profile not found' });
+
+    const updated = await column.run(value, ids, provider.id);
+    res.json({ updatedCount: updated.length });
+  } catch (error) {
+    console.error('Apply all error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── Sold items ─────────────────────────────────────────────────────────────────
+// Marks stock as sold: lowers the quantity, or removes the listing once none are left.
+// One statement, all or nothing, so stock and sales history can't drift apart.
+router.post('/products/sold', authenticateToken, async (req, res) => {
+  try {
+    const items = Array.isArray(req.body.items) ? req.body.items : [];
+    const isCount = (n) => Number.isInteger(n) && n > 0 && n <= 2147483647;
+    if (items.length === 0) return res.status(400).json({ error: 'No items selected' });
+    if (!items.every(i => isCount(i?.id) && isCount(i?.quantity)) || new Set(items.map(i => i.id)).size !== items.length) {
+      return res.status(400).json({ error: 'Please enter a valid sold quantity for every item' });
+    }
+    const [provider] = await sql`SELECT id FROM providers WHERE user_id = ${req.user.id}`;
+    if (!provider) return res.status(404).json({ error: 'Seller profile not found' });
+
+    const sold = await sql`
+      WITH wanted AS (
+        SELECT * FROM unnest(${items.map(i => i.id)}::int[], ${items.map(i => i.quantity)}::int[]) AS t(id, sold)
+      ), stock AS (
+        SELECT p.id, p.provider_id, w.sold, to_jsonb(p) AS snapshot
+        FROM products p JOIN wanted w ON w.id = p.id
+        WHERE p.provider_id = ${provider.id} AND w.sold <= GREATEST(COALESCE(p.quantity, 0), 1)
+        FOR UPDATE OF p
+      ), sale AS (
+        INSERT INTO product_sales (provider_id, product_id, quantity, snapshot)
+        SELECT provider_id, id, sold, snapshot FROM stock
+        WHERE (SELECT COUNT(*) FROM stock) = (SELECT COUNT(*) FROM wanted)
+        RETURNING product_id, quantity
+      ), reduced AS (
+        UPDATE products p SET quantity = p.quantity - s.quantity, updated_at = NOW()
+        FROM sale s WHERE p.id = s.product_id AND COALESCE(p.quantity, 0) > s.quantity
+      ), removed AS (
+        DELETE FROM products p USING sale s WHERE p.id = s.product_id AND COALESCE(p.quantity, 0) <= s.quantity
+      )
+      SELECT product_id, quantity FROM sale
+    `;
+    if (sold.length === 0) {
+      return res.status(409).json({ error: 'Your stock has changed since this page was opened. Refresh and try again.' });
+    }
+    res.json({ sold });
+  } catch (error) {
+    console.error('Mark as sold error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.get('/sales', authenticateToken, async (req, res) => {
+  try {
+    const sales = await sql`
+      SELECT s.id, s.product_id, s.quantity, s.sold_at,
+             s.snapshot->>'category' AS equipment, s.snapshot->>'brand' AS manufacturer,
+             s.snapshot->>'model_number' AS model, s.snapshot->>'product_name' AS part_name,
+             s.snapshot->>'part_number' AS part_number, s.snapshot->>'serial_number' AS serial_number,
+             s.snapshot->>'part_category' AS part_category, s.snapshot->>'equipment_condition' AS condition,
+             s.snapshot->>'department' AS department, s.snapshot->>'location' AS location
+      FROM product_sales s JOIN providers p ON p.id = s.provider_id
+      WHERE p.user_id = ${req.user.id}
+      ORDER BY s.sold_at DESC, s.id DESC
+    `;
+    res.json({ sales });
+  } catch (error) {
+    console.error('Sales history error:', error);
+    res.status(500).json({ error: 'Failed to load sold items' });
+  }
+});
+
+// Undo a sale: the quantity goes back on the listing, or the listing is restored as it was
+router.delete('/sales/:id', authenticateToken, async (req, res) => {
+  try {
+    if (!/^\d{1,9}$/.test(req.params.id)) return res.status(400).json({ error: 'Invalid sale' });
+    const [undone] = await sql`
+      WITH sale AS (
+        DELETE FROM product_sales s USING providers pr
+        WHERE s.id = ${req.params.id}::int AND pr.id = s.provider_id AND pr.user_id = ${req.user.id}
+        RETURNING s.provider_id, s.product_id, s.quantity, s.snapshot
+      ), returned AS (
+        UPDATE products p SET quantity = COALESCE(p.quantity, 0) + s.quantity, updated_at = NOW()
+        FROM sale s WHERE p.id = s.product_id AND p.provider_id = s.provider_id
+        RETURNING p.id
+      ), restored AS (
+        INSERT INTO products
+        SELECT (jsonb_populate_record(NULL::products, s.snapshot || jsonb_build_object('quantity', s.quantity, 'updated_at', NOW()))).*
+        FROM sale s WHERE NOT EXISTS (SELECT 1 FROM returned)
+      )
+      SELECT product_id FROM sale
+    `;
+    if (!undone) return res.status(404).json({ error: 'This sale was already undone' });
+    res.json({ message: 'Sale undone' });
+  } catch (error) {
+    console.error('Undo sale error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

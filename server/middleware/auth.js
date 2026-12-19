@@ -58,6 +58,34 @@ export async function authenticateToken(req, res, next) {
   next();
 }
 
+// For pages that also work signed out: sets req.user when the session is valid and
+// otherwise carries on as a visitor.
+export async function optionalAuth(req, res, next) {
+  req.user = null;
+  const token = req.headers['authorization']?.split(' ')[1];
+  if (!token) return next();
+
+  let decoded;
+  try {
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    return next();
+  }
+
+  try {
+    if (decoded.sessionId) {
+      const sessions = await querySessionWithRetry(decoded.sessionId);
+      if (sessions.length === 0) return next();
+    }
+    req.user = decoded;
+  } catch (error) {
+    console.error('Session verification error:', error);
+    return res.status(500).json({ error: 'Authentication verification failed. Please try again.' });
+  }
+
+  next();
+}
+
 export function authenticateManagement(req, res, next) {
   if (!req.user || req.user.role !== 'management') {
     return res.status(403).json({ error: 'Access denied. Management role required.' });

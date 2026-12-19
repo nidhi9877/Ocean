@@ -8,6 +8,7 @@ import { DataTable, StatusPill, termsColumn, termsFields, termsLogColumns, fmtDa
 import SecondaryEmailField from '../components/SecondaryEmailField';
 import ApprovalQueue from '../components/ApprovalQueue';
 import InactiveSellers from '../components/InactiveSellers';
+import StockRequests from '../components/StockRequests';
 import AdminResellers from '../components/AdminResellers';
 import './ManagementDashboard.css';
 
@@ -66,6 +67,7 @@ export default function AdminDashboard() {
   const [pendingSellers, setPendingSellers] = useState([]);
   const [pendingBuyers, setPendingBuyers] = useState([]);
   const [reactivationRequests, setReactivationRequests] = useState(0);
+  const [openStockRequests, setOpenStockRequests] = useState(0);
   const [drawer, setDrawer] = useState(null); // { kind: 'buyer' | 'seller', id }
 
   const authH = useMemo(() => ({ headers: { Authorization: `Bearer ${token}` } }), [token]);
@@ -192,6 +194,7 @@ export default function AdminDashboard() {
   const nav = [
     { id: 'overview',     label: 'Overview' },
     { id: 'approvals',    label: 'Approvals',     badge: pendingCount },
+    { id: 'requests',     label: 'Stock Requests', badge: openStockRequests },
     { id: 'intelligence', label: 'Parts Intelligence' },
     { id: 'buyers',       label: 'Buyers',        count: buyers.length },
     { id: 'sellers',      label: 'Sellers',       count: sellers.length },
@@ -206,6 +209,7 @@ export default function AdminDashboard() {
   const subtitles = {
     overview: 'Complete view of marketplace accounts, fleets, supply and demand.',
     approvals: 'Review every new buyer, reseller and seller before they can access the marketplace.',
+    requests: 'Stock that buyers and resellers searched for but could not find.',
     inactive: 'Frozen sellers and sellers in their inactivity warning period. Reactivate accounts here.',
     intelligence: 'What buyers have on their vessels, what they are asking for, and where supply falls short.',
     buyers: 'Every buyer with full contact details, fleet size and purchasing activity. Click a row for the full profile.',
@@ -489,6 +493,11 @@ export default function AdminDashboard() {
               onChanged={() => fetchAll(true)}
             />
           )}
+
+          {/* Kept mounted so new stock requests are announced on every page */}
+          <div style={{ display: section === 'requests' ? 'block' : 'none' }}>
+            <StockRequests authH={authH} onCountChange={setOpenStockRequests} refreshKey={lastUpdated} />
+          </div>
 
           {/* Kept mounted so the sidebar badge shows pending reactivation requests */}
           <div style={{ display: section === 'inactive' ? 'block' : 'none' }}>

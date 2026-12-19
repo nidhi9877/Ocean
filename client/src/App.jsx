@@ -185,6 +185,18 @@ function AppRoutes() {
       <Route path="/provider/add-csv" element={<Navigate to="/seller/add-csv" replace />} />
       <Route path="/provider/add-data" element={<Navigate to="/seller/add-data" replace />} />
 
+      {/* ── Public marketplace: browse and search stock without an account ── */}
+      <Route
+        path="/marketplace"
+        element={
+          user ? (
+            <Navigate to={isUserSeller ? '/seller/dashboard' : user.role === 'management' ? '/management/dashboard' : user.role === 'admin' ? '/admin' : `/dashboard${window.location.search}`} replace />
+          ) : (
+            <BuyerDashboard />
+          )
+        }
+      />
+
       {/* ── Management & Buyer Routes ── */}
       <Route
         path="/management/dashboard"

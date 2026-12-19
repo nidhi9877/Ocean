@@ -6,7 +6,11 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import ResellerWallet from '../components/ResellerWallet';
+import WishlistModal from '../components/WishlistModal';
 import MarineNewsTicker from '../components/MarineNewsTicker';
+import EnquiryGateModal from '../components/EnquiryGateModal';
+import RequestStockModal, { requestKey } from '../components/RequestStockModal';
+import { saveEnquiryDraft, takeEnquiryDraft, saveRequestDraft, takeRequestDraft } from '../utils/enquiryDraft';
 
 const API = '/api';
 
@@ -121,6 +125,60 @@ const matchesSearch = (query, ...textSources) => {
   return terms.every(term => termMatchesText(term, combined));
 };
 
+// ── Matches a ship's specifications or a reseller's wish list against the stock ──
+const matchesEquipment = (p, spec) => {
+  if (!spec.equipment) return true;
+  return matchesSearch(spec.equipment, p.category, p.product_name);
+};
+const matchesSpecFull = (p, spec) => {
+  if (!matchesEquipment(p, spec)) return false;
+  if (spec.manufacturer && spec.manufacturer.trim()) {
+    if (!matchesSearch(spec.manufacturer, p.brand, p.product_name)) return false;
+  }
+  if (spec.model && spec.model.trim()) {
+    if (!matchesSearch(spec.model, p.model_number, p.product_name)) return false;
+  }
+  return true;
+};
+
+const classifySpecs = (specs, products) => {
+  return specs.map(spec => {
+    const compatibleProducts = products.filter(p => matchesSpecFull(p, spec));
+    // Tier 2: equipment matches but different mfr/model — ONLY 'Complete Set' items qualify as compatible alternatives
+    const equipmentOnlyProducts = products.filter(p => {
+      if (!matchesEquipment(p, spec)) return false;
+      if (compatibleProducts.some(cp => cp.id === p.id)) return false;
+      // Only Complete Set items can appear as compatible alternatives
+      const cat = (p.part_category || '').trim().toLowerCase();
+      if (cat !== 'complete set') return false;
+      return true;
+    });
+
+    let status;
+    let reason;
+    if (compatibleProducts.length > 0) {
+      status = 'compatible';
+      reason = 'Compatible match found';
+    } else if (equipmentOnlyProducts.length > 0) {
+      status = 'incompatible';
+      reason = 'Available in market but with different manufacturer/model';
+    } else {
+      status = 'not_available';
+      reason = 'Equipment is not available in MarineStockHub Marketplace';
+    }
+
+    return {
+      spec,
+      status,
+      reason,
+      compatibleCount: compatibleProducts.length,
+      incompatibleCount: equipmentOnlyProducts.length,
+      compatibleProducts,
+      equipmentOnlyProducts,
+    };
+  });
+};
+
 // Seeded PRNG and shuffle helpers to randomize equipment & seller assignment on search
 const createPrng = (seed) => {
   let s = Math.abs(Number(seed) || 1) % 2147483647;
@@ -169,12 +227,25 @@ const getPageNumbers = (current, total) => {
 
 export default function BuyerDashboard() {
   const { user, token } = useAuth();
+  // Visitors can browse and search (/marketplace) but must sign in to send an enquiry
+  const isGuest = !user;
+  const [enquiryGate, setEnquiryGate] = useState(null); // { products, saved } while the sign-in prompt is open
+  // Stock the user couldn't find: the request being written, and the items already asked for
+  const [stockRequest, setStockRequest] = useState(null);
+  const [requestedKeys, setRequestedKeys] = useState(() => new Set());
   // Resellers pay per enquiry from a prepaid wallet
   const isReseller = user?.role === 'reseller';
   const walletRef = useRef(null);
   const [walletInfo, setWalletInfo] = useState(null);
+  // "My Marketplace": the reseller's wish list, matched against the stock like a ship's specifications
+  const [showWishlist, setShowWishlist] = useState(false);
+  const [wishlist, setWishlist] = useState([]);
+  const [wishlistStatus, setWishlistStatus] = useState('loading'); // 'loading' | 'ready' | 'error'
+  const [wishlistOn, setWishlistOn] = useState(true); // false = show all stock
   const [allProducts, setAllProducts] = useState([]);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [productsStatus, setProductsStatus] = useState('loading'); // 'loading' | 'ready' | 'error'
+  // The landing page search box opens /marketplace?q=…
+  const [searchQuery, setSearchQuery] = useState(() => new URLSearchParams(window.location.search).get('q') || '');
   const [hasSearched, setHasSearched] = useState(true);
   const [searchSeed, setSearchSeed] = useState(() => Math.floor(Math.random() * 1000000000));
   const [showModal, setShowModal] = useState(false);
@@ -201,7 +272,6 @@ export default function BuyerDashboard() {
   const [showShipsModal, setShowShipsModal] = useState(false);
   const [ships, setShips] = useState([]);
   const [selectedShipId, setSelectedShipId] = useState(null); // null = "All Equipment"
-  const [hasManuallyClearedShip, setHasManuallyClearedShip] = useState(false);
   const [savedSpecs, setSavedSpecs] = useState([]);
   const [specsFilterActive, setSpecsFilterActive] = useState(false);
   // ── Compatible Options Mode: set when buyer clicks "Explore Compatible Options" ──
@@ -250,7 +320,7 @@ export default function BuyerDashboard() {
   });
 
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 15;
+  const itemsPerPage = 25;
 
   // Reset to page 1 when search or filters change
   useEffect(() => {
@@ -305,11 +375,44 @@ export default function BuyerDashboard() {
   useEffect(() => {
     (async () => {
       try {
-        const r = await axios.get(`${API}/seller/products`);
+        const r = await axios.get(`${API}/seller/products`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
         setAllProducts(r.data.products || []);
-      } catch (e) { console.error(e); }
+        setProductsStatus('ready');
+      } catch (e) { console.error(e); setProductsStatus('error'); }
     })();
-  }, []);
+  }, [token]);
+
+  // Pick up the products chosen before signing in
+  useEffect(() => {
+    if (user?.role !== 'buyer' || productsStatus !== 'ready') return;
+    const ids = new Set(takeEnquiryDraft());
+    if (ids.size === 0) return;
+    const picked = allProducts.filter(p => ids.has(p.id));
+    if (picked.length === 0) {
+      toast.error('The products you selected earlier are no longer available.');
+      return;
+    }
+    setSelectedBulkProducts(picked);
+    toast.success('Your selected products are ready. Enter Destination Port and ETA, then send your enquiry.', { duration: 7000 });
+  }, [user, productsStatus, allProducts]);
+
+  const promptSignIn = (products) => setEnquiryGate({ products, saved: saveEnquiryDraft(products.map(p => p.id)) });
+
+  // Request stock that isn't in the marketplace
+  const specRequest = (spec) => ({ item: spec.equipment, manufacturer: spec.manufacturer || '', model: spec.model || '' });
+  const openStockRequest = (request) => {
+    if (isGuest) setEnquiryGate({ request, saved: saveRequestDraft(request) });
+    else setStockRequest(request);
+  };
+  useEffect(() => {
+    if (user?.role !== 'buyer' && user?.role !== 'reseller') return;
+    const draft = takeRequestDraft(); // written before signing in
+    if (draft) setStockRequest(draft);
+    axios.get(`${API}/buyer/stock-requests`, { headers: { Authorization: `Bearer ${token}` } })
+      // Known by the item asked for and by the words that were searched
+      .then(r => setRequestedKeys(new Set(r.data.flatMap(q => [requestKey(q), ...(q.search_query ? [requestKey({ item: q.search_query })] : [])]))))
+      .catch(e => console.error('Failed to load stock requests:', e));
+  }, [user, token]);
 
   // Load buyer's ships on mount
   const loadShips = useCallback(async () => {
@@ -317,25 +420,31 @@ export default function BuyerDashboard() {
     if (!token || isReseller) { setShipsLoading(false); return; }
     try {
       const r = await axios.get(`${API}/buyer/ships`, { headers: { Authorization: `Bearer ${token}` } });
-      const loadedShips = r.data || [];
-      setShips(loadedShips);
-      // Auto-select ship with specifications so compatible options and yellow/red rows are immediately active
-      setSelectedShipId(current => {
-        if (current && loadedShips.some(s => s.id === current)) return current;
-        if (!hasManuallyClearedShip && loadedShips.length > 0) {
-          const withSpecs = loadedShips.find(s => (s.spec_count || 0) > 0);
-          return withSpecs ? withSpecs.id : loadedShips[0].id;
-        }
-        return current;
-      });
+      setShips(r.data || []); // no ship is selected by default: buyers start on "All Equipment"
     } catch (e) { console.error('Failed to load ships:', e); }
     finally { setShipsLoading(false); }
-  }, [token, hasManuallyClearedShip, isReseller]);
+  }, [token, isReseller]);
 
   useEffect(() => { loadShips(); }, [loadShips]);
 
+  useEffect(() => {
+    if (!token || !isReseller) return;
+    axios.get(`${API}/buyer/wishlist`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => { setWishlist(r.data); setWishlistStatus('ready'); })
+      .catch(e => { console.error('Failed to load wish list:', e); setWishlistStatus('error'); });
+  }, [token, isReseller]);
+
+  // The wish list takes the place of a ship's specifications in every filter below
+  useEffect(() => {
+    if (!isReseller) return;
+    setSavedSpecs(wishlistOn ? wishlist : []);
+    setSpecsFilterActive(wishlistOn && wishlist.length > 0);
+    setCompatibleOptionsMode(false);
+  }, [isReseller, wishlist, wishlistOn]);
+
   // Load specs when a ship is selected
   useEffect(() => {
+    if (isReseller) return;
     if (!token || !selectedShipId) {
       setSavedSpecs([]);
       setSpecsFilterActive(false);
@@ -352,7 +461,7 @@ export default function BuyerDashboard() {
         }
       } catch (e) { console.error('Failed to load ship specs:', e); setSavedSpecs([]); setSpecsFilterActive(false); }
     })();
-  }, [token, selectedShipId]);
+  }, [token, selectedShipId, isReseller]);
 
   // ── Specifications file parsing handler (supports standard .xlsx, .xls, and .csv) ──
   const handleSpecsFile = useCallback((file) => {
@@ -721,12 +830,11 @@ export default function BuyerDashboard() {
     setSelectedShipId(shipId);
     setShowShipDropdown(false);
     setSearchQuery('');
+    setCompatibleOptionsMode(false);
     if (!shipId) {
-      setHasManuallyClearedShip(true);
       setSavedSpecs([]);
       setSpecsFilterActive(false);
     } else {
-      setHasManuallyClearedShip(false);
       setSpecsFilterActive(true);
       setHasSearched(true);
       if (token) {
@@ -875,6 +983,43 @@ export default function BuyerDashboard() {
 
   const selectedShip = ships.find(s => s.id === selectedShipId) || null;
 
+  // The list the stock is matched against: the selected ship, or the reseller's wish list
+  const matchListActive = isReseller ? wishlistOn && wishlist.length > 0 : Boolean(selectedShipId);
+  const matchListName = selectedShip ? selectedShip.ship_name : (isReseller && matchListActive ? 'your wish list' : '');
+  // Back from a search or "Explore Compatible Options" to everything that matches the list
+  const restoreMatchView = () => {
+    setSpecsFilterActive(true);
+    setCompatibleOptionsMode(false);
+    setSearchQuery('');
+  };
+
+  const wishlistResults = useMemo(
+    () => (isReseller && productsStatus === 'ready' ? classifySpecs(wishlist, allProducts) : []),
+    [isReseller, productsStatus, wishlist, allProducts]
+  );
+  const wishlistResultById = useMemo(() => new Map(wishlistResults.map(r => [r.spec.id, r])), [wishlistResults]);
+
+  const downloadWishlistStock = () => {
+    const wish = ({ spec }) => ({ 'Wish List Equipment': spec.equipment, 'Wish List Manufacturer': spec.manufacturer || 'Any', 'Wish List Model': spec.model || 'Any' });
+    const listing = (p) => ({
+      'Equipment': p.category || '', 'Manufacturer': p.brand || '', 'Model': p.model_number || '',
+      'Category': p.part_category || 'Spare Part', 'Part Name': p.product_name || '', 'Part No.': p.part_number || '',
+      'Location': p.location || '', 'QTY': Number(p.quantity) || 0, 'Condition': p.equipment_condition || 'New',
+      'Warranty': p.warranty || '', 'Business Type': p.service_type || 'Supply', 'Payment': p.payment_mode || 'pre-payment',
+    });
+    const available = wishlistResults.flatMap(r => r.compatibleProducts.map(p => ({ ...wish(r), ...listing(p) })));
+    const missing = wishlistResults.filter(r => r.status !== 'compatible').map(r => ({
+      ...wish(r),
+      'Status': r.status === 'incompatible' ? 'Available with different specs' : 'Not available',
+      'Compatible Options': [...new Set(r.equipmentOnlyProducts.map(p => [p.brand, p.model_number].filter(Boolean).join(' ')).filter(Boolean))].join(', '),
+    }));
+    const wb = XLSX.utils.book_new();
+    const addSheet = (rows, name) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'Nothing to list' }]), name);
+    addSheet(available, 'Available Items');
+    addSheet(missing, 'Not Available Items');
+    XLSX.writeFile(wb, `My_Marketplace_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
   // Dynamic options from DB
   const equipmentOpts = useMemo(() => [...new Set(allProducts.map(p => p.category).filter(Boolean))], [allProducts]);
   const manufacturerOpts = useMemo(() => [...new Set(allProducts.map(p => p.brand).filter(Boolean))], [allProducts]);
@@ -898,74 +1043,12 @@ export default function BuyerDashboard() {
   const specClassification = useMemo(() => {
     if (!specsFilterActive || !savedSpecs.length) return [];
 
-    const matchesEquipment = (p, spec) => {
-      if (!spec.equipment) return true;
-      return matchesSearch(spec.equipment, p.category, p.product_name);
-    };
-    const matchesSpecFull = (p, spec) => {
-      if (!matchesEquipment(p, spec)) return false;
-      if (spec.manufacturer && spec.manufacturer.trim()) {
-        if (!matchesSearch(spec.manufacturer, p.brand, p.product_name)) return false;
-      }
-      if (spec.model && spec.model.trim()) {
-        if (!matchesSearch(spec.model, p.model_number, p.product_name)) return false;
-      }
-      return true;
-    };
-
-    return savedSpecs.map(spec => {
-      const compatibleProducts = allProducts.filter(p => matchesSpecFull(p, spec));
-      // Tier 2: equipment matches but different mfr/model — ONLY 'Complete Set' items qualify as compatible alternatives
-      const equipmentOnlyProducts = allProducts.filter(p => {
-        if (!matchesEquipment(p, spec)) return false;
-        if (compatibleProducts.some(cp => cp.id === p.id)) return false;
-        // Only Complete Set items can appear as compatible alternatives
-        const cat = (p.part_category || '').trim().toLowerCase();
-        if (cat !== 'complete set') return false;
-        return true;
-      });
-
-      let status;
-      let reason;
-      if (compatibleProducts.length > 0) {
-        status = 'compatible';
-        reason = 'Compatible match found';
-      } else if (equipmentOnlyProducts.length > 0) {
-        status = 'incompatible';
-        reason = 'Available in market but with different manufacturer/model';
-      } else {
-        status = 'not_available';
-        reason = 'Equipment is not available in MarineStockHub Marketplace';
-      }
-
-      return {
-        spec,
-        status,
-        reason,
-        compatibleCount: compatibleProducts.length,
-        incompatibleCount: equipmentOnlyProducts.length,
-      };
-    });
+    return classifySpecs(savedSpecs, allProducts);
   }, [specsFilterActive, savedSpecs, allProducts]);
 
   const displayedProducts = useMemo(() => {
     if (!hasSearched) return [];
     const q = searchQuery.trim();
-
-    const matchesEquipment = (p, spec) => {
-      if (!spec.equipment) return true;
-      return matchesSearch(spec.equipment, p.category, p.product_name);
-    };
-    const matchesSpecFull = (p, spec) => {
-      if (!matchesEquipment(p, spec)) return false;
-      if (spec.manufacturer && spec.manufacturer.trim()) {
-        if (!matchesSearch(spec.manufacturer, p.brand, p.product_name)) return false;
-      }
-      if (spec.model && spec.model.trim()) {
-        if (!matchesSearch(spec.model, p.model_number, p.product_name)) return false;
-      }
-      return true;
-    };
 
     const filtered = allProducts.filter(p => {
       // ── My Specifications filter: only show fully compatible products ──
@@ -1026,6 +1109,21 @@ export default function BuyerDashboard() {
     return filtered;
   }, [hasSearched, searchQuery, filters, allProducts, specsFilterActive, savedSpecs, activeFilterCount, searchSeed, compatibleOptionsMode, compatibleOptionsSpec]);
 
+  // A ship, wish list or filter can hide stock that does match the search, so look there
+  // before telling anyone it isn't available
+  const query = searchQuery.trim();
+  const hiddenMatches = useMemo(() => {
+    if (!query || displayedProducts.length > 0) return 0;
+    return allProducts.filter(p => matchesSearch(query, p.product_name, p.category, p.part_category, p.brand, p.model_number, p.part_number, p.location, p.warranty, p.service_type, p.equipment_condition)).length;
+  }, [query, displayedProducts, allProducts]);
+  const showHiddenMatches = () => {
+    clearAll();
+    setCompatibleOptionsMode(false);
+    if (isReseller) setWishlistOn(false);
+    else { setSelectedShipId(null); setSavedSpecs([]); setSpecsFilterActive(false); }
+  };
+  const searchRequest = { item: query, manufacturer: '', model: '', search_query: query };
+
   const totalPages = Math.ceil(displayedProducts.length / itemsPerPage);
   const paginatedProducts = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -1068,7 +1166,7 @@ export default function BuyerDashboard() {
 
   const handleSearch = (e) => {
     e?.preventDefault();
-    if (!searchQuery.trim() && activeFilterCount === 0 && !selectedShipId) {
+    if (!searchQuery.trim() && activeFilterCount === 0 && !matchListActive) {
       toast.error('Enter a search term or apply filters.');
       return;
     }
@@ -1115,6 +1213,10 @@ export default function BuyerDashboard() {
   const clearBulkSelection = () => setSelectedBulkProducts([]);
 
   const handleSendBulkEnquiry = async () => {
+    if (isGuest) {
+      promptSignIn(selectedBulkProducts);
+      return;
+    }
     if (isReseller) {
       toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
       return;
@@ -1361,6 +1463,10 @@ export default function BuyerDashboard() {
   };
 
   const openComposeModal = (product) => {
+    if (isGuest) {
+      promptSignIn([product, ...selectedBulkProducts.filter(p => p.id !== product.id)]);
+      return;
+    }
     if (isReseller) {
       toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
       return;
@@ -1408,22 +1514,25 @@ export default function BuyerDashboard() {
   return (
     <>
       <Navbar />
-      <div className="dashboard-container">
+      <div className="dashboard-container buyer-dashboard">
         {/* Ocean & Marine News Ticker Banner */}
         <MarineNewsTicker />
 
         {/* Header */}
         <div className="dashboard-header" style={{ display:'flex', justifyContent:'space-between', alignItems:'center', flexWrap:'wrap', gap:'1rem' }}>
           <div>
-            <h1 style={{ fontFamily:"'Outfit',sans-serif", fontSize:'1.8rem', fontWeight:'700' }}>Welcome, {user?.username}</h1>
-            <p style={{ color:'var(--text-secondary)', marginTop:'0.25rem' }}>Search marine spare parts and send inquiries directly to sellers.</p>
+            <h1 style={{ fontFamily:"'Outfit',sans-serif", fontSize:'1.8rem', fontWeight:'700' }}>{isGuest ? 'Marine Spare Parts Marketplace' : `Welcome, ${user.username}`}</h1>
+            <p style={{ color:'var(--text-secondary)', marginTop:'0.25rem' }}>{isGuest ? 'Browse and search all live stock. You only need an account to send an enquiry.' : 'Search marine spare parts and send inquiries directly to sellers.'}</p>
           </div>
           <div style={{ display:'flex', gap:'0.75rem', flexWrap:'wrap' }}>
-            {!isReseller && <button onClick={() => setShowShipsModal(true)} className="btn btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:'0.5rem', background: ships.length > 0 ? 'linear-gradient(135deg, #059669, #10b981)' : undefined, position:'relative' }}>
+            {!isGuest && !isReseller && <button onClick={() => setShowShipsModal(true)} className="btn btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:'0.5rem', background: ships.length > 0 ? 'linear-gradient(135deg, #059669, #10b981)' : undefined, position:'relative' }}>
               My Ships
               {ships.length > 0 && <span style={{ display:'inline-flex', alignItems:'center', justifyContent:'center', width:20, height:20, borderRadius:'50%', background:'rgba(255,255,255,0.3)', fontSize:'0.7rem', fontWeight:'700' }}>{ships.length}</span>}
             </button>}
-            <a href="/buyer/inquiries" className="btn btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:'0.5rem' }}>My recents</a>
+            {isReseller && <button type="button" onClick={() => setShowWishlist(true)} disabled={wishlistStatus !== 'ready'} className="btn btn-primary" style={{ background:'linear-gradient(135deg, #059669, #10b981)' }}>
+              My Marketplace{wishlist.length > 0 && ` (${wishlist.length})`}
+            </button>}
+            {!isGuest && <a href="/buyer/inquiries" className="btn btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:'0.5rem' }}>My recents</a>}
             {isReseller && <ResellerWallet ref={walletRef} token={token} user={user} onChange={setWalletInfo} />}
           </div>
         </div>
@@ -1432,8 +1541,8 @@ export default function BuyerDashboard() {
         <div
           className="glass-card buyer-search-card"
           style={{
-            padding: '1.25rem 2rem',
-            marginBottom: '1.25rem',
+            padding: '0.75rem 1rem',
+            marginBottom: '0.85rem',
             overflow: 'visible',
             position: 'sticky',
             top: '68px',
@@ -1448,7 +1557,7 @@ export default function BuyerDashboard() {
             <div style={{ position:'relative', flex:1, minWidth:'280px' }}>
 
               <input
-                style={{ width:'100%', padding:'0.9rem 2.8rem 0.9rem 3rem', background:'var(--bg-surface)', border:'2px solid var(--border-color)', borderRadius:'var(--radius-full)', color:'var(--text-primary)', fontFamily:"'Inter',sans-serif", fontSize:'0.95rem', outline:'none', transition:'all 0.2s' }}
+                style={{ width:'100%', padding:'0.7rem 2.8rem 0.7rem 1.25rem', background:'var(--bg-surface)', border:'2px solid var(--border-color)', borderRadius:'var(--radius-full)', color:'var(--text-primary)', fontFamily:"'Inter',sans-serif", fontSize:'0.95rem', outline:'none', transition:'all 0.2s' }}
                 placeholder="Search by Part Name, Number, Equipment, or Manufacturer..."
                 value={searchQuery}
                 onChange={e => {
@@ -1456,7 +1565,7 @@ export default function BuyerDashboard() {
                   setSearchQuery(val);
                   // Exit compatible-options mode whenever user manually types
                   if (compatibleOptionsMode) setCompatibleOptionsMode(false);
-                  if (!val.trim() && selectedShipId && savedSpecs.length > 0 && !specsFilterActive) {
+                  if (!val.trim() && matchListActive && savedSpecs.length > 0 && !specsFilterActive) {
                     setSpecsFilterActive(true);
                   }
                 }}
@@ -1469,7 +1578,7 @@ export default function BuyerDashboard() {
                   onClick={() => {
                     setSearchQuery('');
                     setCompatibleOptionsMode(false);
-                    if (selectedShipId && savedSpecs.length > 0 && !specsFilterActive) {
+                    if (matchListActive && savedSpecs.length > 0 && !specsFilterActive) {
                       setSpecsFilterActive(true);
                     }
                   }}
@@ -1617,6 +1726,34 @@ export default function BuyerDashboard() {
           )}
         </div>
 
+        {/* Reseller wish list bar */}
+        {isReseller && wishlistStatus === 'error' && (
+          <div className="glass-card wishlist-bar">
+            <span>Your wish list could not be loaded, so all stock is shown. Refresh the page to try again.</span>
+          </div>
+        )}
+        {isReseller && wishlistStatus === 'ready' && (
+          <div className="glass-card wishlist-bar">
+            {wishlist.length === 0 ? (
+              <>
+                <span><strong>Create your wish list.</strong> Add equipment, manufacturer and model (like Radar, Furuno, FAR-2127) to see only the stock you deal in.</span>
+                <button type="button" className="btn btn-primary" onClick={() => setShowWishlist(true)}>Create wish list</button>
+              </>
+            ) : (
+              <>
+                <div className="wishlist-switch" role="group" aria-label="Stock to show">
+                  <button type="button" aria-pressed={wishlistOn} onClick={() => { setWishlistOn(true); restoreMatchView(); }}>My wish list ({wishlist.length})</button>
+                  <button type="button" aria-pressed={!wishlistOn} onClick={() => { setWishlistOn(false); setSearchQuery(''); }}>All stock ({allProducts.length})</button>
+                </div>
+                <div style={{ display:'flex', gap:'0.5rem', flexWrap:'wrap' }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setShowWishlist(true)}>Edit wish list</button>
+                  <button type="button" className="btn btn-secondary" onClick={downloadWishlistStock} disabled={productsStatus !== 'ready'}>Download Excel</button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Active Ship Status & Market Export Bar */}
         {selectedShip && (
           <div className="glass-card" style={{
@@ -1662,8 +1799,7 @@ export default function BuyerDashboard() {
                 <button
                   type="button"
                   onClick={() => {
-                    setSpecsFilterActive(true);
-                    setSearchQuery('');
+                    restoreMatchView();
                     toast.success('Restored Ship Specifications & Compatibility view!');
                   }}
                   className="btn btn-primary"
@@ -1720,8 +1856,8 @@ export default function BuyerDashboard() {
           </div>
         )}
 
-        {/* Inquiry Details (ETA/ETD/Vessel/Destination) */}
-        <div className="glass-card" style={{ padding:'1.25rem 1.5rem', marginBottom:'1.25rem' }}>
+        {/* Inquiry Details (ETA/ETD/Vessel/Destination) — filled in after signing in */}
+        {!isGuest && <div className="glass-card" style={{ padding:'1.25rem 1.5rem', marginBottom:'1.25rem' }}>
           <h4 style={{ fontFamily:"'Outfit',sans-serif", fontSize:'1rem', fontWeight:'600', marginBottom:'0.75rem', display:'flex', alignItems:'center', gap:'0.5rem' }}>
             Inquiry Details <span style={{ fontSize:'0.75rem', fontWeight:'400', color:'var(--text-muted)' }}>(Destination & ETA are compulsory)</span>
           </h4>
@@ -1743,7 +1879,7 @@ export default function BuyerDashboard() {
               <input className="form-input" placeholder="e.g., MV Ocean Star" value={inquiryMeta.vesselName} onChange={e=>setInquiryMeta(m=>({...m,vesselName:e.target.value}))} />
             </div>
           </div>
-        </div>
+        </div>}
 
         {/* ── Bulk Enquiry Selected-Products Summary ── */}
         {selectedBulkProducts.length > 0 && (
@@ -1852,7 +1988,13 @@ export default function BuyerDashboard() {
         )}
 
         {/* Results — Single unified table */}
-        {(!hasSearched && !selectedShipId) ? (
+        {productsStatus !== 'ready' ? (
+          <div className="glass-card empty-state" style={{ padding:'3rem', textAlign:'center' }}>
+            {productsStatus === 'loading'
+              ? <><div className="spinner" style={{ width:32, height:32, margin:'0 auto 1rem' }} /><p style={{ color:'var(--text-secondary)' }}>Loading stock...</p></>
+              : <p style={{ color:'var(--text-secondary)' }}>Stock could not be loaded. Please refresh the page to try again.</p>}
+          </div>
+        ) : (!hasSearched && !selectedShipId) ? (
           <div className="glass-card empty-state" style={{ padding:'4rem 2rem', textAlign:'center' }}>
 
             <h3 style={{ fontFamily:"'Outfit',sans-serif", fontSize:'1.3rem', fontWeight:'600', marginBottom:'0.5rem' }}>Search the Global Parts Database</h3>
@@ -1862,21 +2004,38 @@ export default function BuyerDashboard() {
           specsFilterActive && specClassification.some(sc => !searchQuery.trim() || matchesSearch(searchQuery, sc.spec.equipment, sc.spec.manufacturer, sc.spec.model))
         ) ? (
           <div className="glass-card empty-state" style={{ padding:'3rem', textAlign:'center' }}>
-            <p style={{ color:'var(--text-secondary)' }}>
-              {searchQuery.trim()
-                ? `No products or equipment found matching "${searchQuery}". Try broadening your search.`
-                : 'No products found. Try broadening your search.'}
-            </p>
+            {hiddenMatches > 0 ? (
+              <>
+                <p style={{ color:'var(--text-secondary)' }}>
+                  Nothing matches "{query}" in {matchListName || 'your current filters'}, but <strong>{hiddenMatches} listing{hiddenMatches === 1 ? '' : 's'}</strong> match in all stock.
+                </p>
+                <button type="button" className="btn btn-primary" style={{ marginTop:'1rem' }} onClick={showHiddenMatches}>Show matches in all stock</button>
+              </>
+            ) : query ? (
+              <>
+                <h3 style={{ fontFamily:"'Outfit',sans-serif", fontSize:'1.2rem', fontWeight:'600', margin:'0 0 0.4rem' }}>"{query}" is not in stock right now</h3>
+                <p style={{ color:'var(--text-secondary)', maxWidth:460, margin:'0 auto' }}>
+                  {requestedKeys.has(requestKey(searchRequest))
+                    ? 'You have requested this stock. The MarineStockHub team is looking for it and will contact you.'
+                    : 'Request it and the MarineStockHub team will look for it and contact you.'}
+                </p>
+                {!requestedKeys.has(requestKey(searchRequest)) && (
+                  <button type="button" className="btn request-stock-btn request-stock-btn-lg" onClick={() => openStockRequest(searchRequest)}>Request this stock</button>
+                )}
+              </>
+            ) : (
+              <p style={{ color:'var(--text-secondary)' }}>No products found. Try broadening your search.</p>
+            )}
           </div>
         ) : (
           <>
-            <div className="glass-card" style={{ padding:'1.25rem' }}>
+            <div className="glass-card buyer-results-card" style={{ padding:'0.85rem' }}>
 
-              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:'0.75rem', marginBottom:'1rem' }}>
+              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:'0.75rem', marginBottom:'0.6rem' }}>
                 <p style={{ color:'var(--text-secondary)', fontSize:'0.95rem', margin:0 }}>
-                  {selectedShip && specsFilterActive ? (
+                  {matchListName && specsFilterActive ? (
                     <>
-                      Showing equipment for <strong style={{ color:'var(--text-primary)' }}>{selectedShip.ship_name}</strong>
+                      Showing equipment for <strong style={{ color:'var(--text-primary)' }}>{matchListName}</strong>
                       {searchQuery.trim() ? <> matching "<strong>{searchQuery}</strong>"</> : null}: {' '}
                       <strong style={{ color:'#059669' }}>{displayedProducts.length}</strong> compatible product listings, {' '}
                       <strong style={{ color:'#d97706' }}>{specClassification.filter(sc => sc.status === 'incompatible' && (!searchQuery.trim() || matchesSearch(searchQuery, sc.spec.equipment, sc.spec.manufacturer, sc.spec.model))).length}</strong> with different specs, {' '}
@@ -1886,13 +2045,12 @@ export default function BuyerDashboard() {
                     <>Found <strong style={{ color:'var(--accent-primary)' }}>{displayedProducts.length}</strong> result{displayedProducts.length!==1?'s':''}</>
                   )}
                 </p>
-                {selectedShip && !specsFilterActive && (
+                {matchListName && !specsFilterActive && (
                   <button
                     type="button"
                     onClick={() => {
-                      setSpecsFilterActive(true);
-                      setSearchQuery('');
-                      toast.success(`Restored full equipment view for ${selectedShip.ship_name}!`);
+                      restoreMatchView();
+                      toast.success(`Restored full equipment view for ${matchListName}!`);
                     }}
                     style={{
                       background:'rgba(5,150,105,0.1)',
@@ -1908,8 +2066,15 @@ export default function BuyerDashboard() {
                       gap:'0.35rem'
                     }}
                   >
-                    Show All {selectedShip.ship_name} Equipment
+                    {selectedShip ? `Show All ${selectedShip.ship_name} Equipment` : 'Back to my wish list'}
                   </button>
+                )}
+                {query && !isGuest && requestedKeys.has(requestKey(searchRequest)) ? (
+                  <span style={{ marginLeft:'auto', fontSize:'0.85rem', color:'#047857', fontWeight:600 }}>"{query}" requested</span>
+                ) : query && (
+                  <span style={{ marginLeft:'auto', fontSize:'0.85rem', color:'var(--text-secondary)' }}>
+                    Not what you need? <button type="button" className="request-stock-link" onClick={() => openStockRequest(searchRequest)}>Request stock</button>
+                  </span>
                 )}
                 <button className="reset-cols-btn" onClick={resetColumnOrder} title="Reset columns to the default order">
                   ↺ Reset Columns
@@ -1961,33 +2126,14 @@ export default function BuyerDashboard() {
                   'Action'
                 ];
 
-                /* Column-width map for buyer table.
-                   Narrow cols: Select, Seller ID, QTY, Category, Condition, Payment, Warranty
-                   Wide col: Part Name (wraps instead of truncating) */
-                const colWidths = isSearchActive
-                  ? { 'Select': 52, 'Seller ID': 90, 'Equipment': 110, 'Manufacturer': 110, 'Model': 100,
-                      'Category': 85, 'Part Name': 220, 'Part No.': 105, 'Location': 105,
-                      'QTY': 55, 'Business Type': 105, 'Payment': 95, 'Condition': 90,
-                      'Warranty': 90, 'Last Updated': 95, 'Action': 145 }
-                  : { 'Select': 52, 'Equipment': 120, 'Manufacturer': 120, 'Model': 105,
-                      'Category': 85, 'Part Name': 235, 'Part No.': 110, 'Location': 110,
-                      'QTY': 55, 'Business Type': 110, 'Payment': 95, 'Condition': 90,
-                      'Warranty': 90, 'Last Updated': 95, 'Action': 150 };
-
                 /* Columns that are reorderable (everything except Select, Seller ID & Action) */
                 const isDraggableHeader = (h) => columnOrder.includes(h);
 
                 return (
                   <>
                     <div style={{ overflowX:'auto', width:'100%' }}>
-                      <table className="buyer-products-table" style={{ width:'100%', borderCollapse:'collapse', textAlign:'left', fontSize:'0.9rem',
-                                      minWidth: isSearchActive ? 1542 : 1622,
-                                      tableLayout: 'fixed' }}>
-                        <colgroup>
-                          {tableHeaders.map(h => (
-                            <col key={h} style={{ width: colWidths[h] || 100 }} />
-                          ))}
-                        </colgroup>
+                      {/* No fixed widths: each column takes the room its content needs */}
+                      <table className="buyer-products-table">
                         <thead>
                           <tr style={{ borderBottom:'2px solid var(--border-color)' }}>
                             {tableHeaders.map(h => {
@@ -1995,12 +2141,7 @@ export default function BuyerDashboard() {
                                 return (
                                   <th
                                     key={h}
-                                    style={{
-                                      padding: '0.6rem 0.5rem',
-                                      textAlign: 'center',
-                                      background: 'var(--bg-surface)',
-                                      borderBottom: '2px solid var(--border-color)',
-                                    }}
+                                    style={{ textAlign: 'center' }}
                                     title="Select all products on this page"
                                   >
                                     <input
@@ -2024,21 +2165,8 @@ export default function BuyerDashboard() {
                                   onDragOver={draggable ? (e) => handleColDragOver(e, h) : undefined}
                                   onDragLeave={draggable ? () => setDragOverCol(null) : undefined}
                                   onDrop={draggable ? () => handleColDrop(h) : undefined}
-                                  className={[isDragging ? 'col-dragging' : '', isDragOver ? 'col-drag-over' : ''].filter(Boolean).join(' ')}
-                                  style={{
-                                    padding: '0.6rem 0.75rem',
-                                    fontWeight: '700',
-                                    fontSize: '0.72rem',
-                                    textTransform: 'uppercase',
-                                    letterSpacing: '0.4px',
-                                    color: 'var(--text-muted)',
-                                    whiteSpace: 'normal',
-                                    wordBreak: 'break-word',
-                                    lineHeight: '1.3',
-                                    background: 'var(--bg-surface)',
-                                    borderBottom: '2px solid var(--border-color)',
-                                    cursor: draggable ? 'grab' : 'default',
-                                  }}
+                                  className={[h === 'Action' ? 'buyer-action-col' : '', isDragging ? 'col-dragging' : '', isDragOver ? 'col-drag-over' : ''].filter(Boolean).join(' ')}
+                                  style={{ cursor: draggable ? 'grab' : 'default' }}
                                   title={draggable ? `${h} — drag to reorder` : h}
                                 >{h}</th>
                               );
@@ -2058,7 +2186,7 @@ export default function BuyerDashboard() {
                       switch (h) {
                         case 'Select':
                           return (
-                            <td key={h} style={{ padding:'0.75rem 0.5rem', textAlign:'center' }}>
+                            <td key={h} style={{ textAlign:'center' }}>
                               <input
                                 type="checkbox"
                                 checked={isBulkSelected}
@@ -2070,7 +2198,7 @@ export default function BuyerDashboard() {
                           );
                         case 'Seller ID':
                           return (
-                            <td key={h} style={{ padding:'0.75rem' }}>
+                            <td key={h}>
                               <span style={{
                                 display:'inline-flex', alignItems:'center', justifyContent:'center',
                                 padding:'0.22rem 0.65rem', borderRadius:'1rem',
@@ -2082,66 +2210,64 @@ export default function BuyerDashboard() {
                             </td>
                           );
                         case 'Equipment':
-                          return <td key={h} style={{ padding:'0.75rem' }}>{p.category||'-'}</td>;
+                          return <td key={h}>{p.category||'-'}</td>;
                         case 'Manufacturer':
-                          return <td key={h} style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{p.brand||'-'}</td>;
+                          return <td key={h} style={{ color:'var(--text-secondary)' }}>{p.brand||'-'}</td>;
                         case 'Model':
-                          return <td key={h} style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{p.model_number||'-'}</td>;
+                          return <td key={h} style={{ color:'var(--text-secondary)' }}>{p.model_number||'-'}</td>;
                         case 'Category':
                           return (
-                            <td key={h} style={{ padding:'0.75rem' }}>
-                              <span style={{ display:'inline-block', padding:'0.15rem 0.5rem', borderRadius:'4px', fontSize:'0.78rem', fontWeight:600, background:(p.part_category==='Complete Set')?'rgba(59,130,246,0.12)':'rgba(16,185,129,0.12)', color:(p.part_category==='Complete Set')?'#2563eb':'#059669' }}>
+                            <td key={h}>
+                              <span className="buyer-tag" style={{ background:(p.part_category==='Complete Set')?'rgba(59,130,246,0.12)':'rgba(16,185,129,0.12)', color:(p.part_category==='Complete Set')?'#2563eb':'#059669' }}>
                                 {p.part_category || 'Spare Part'}
                               </span>
                             </td>
                           );
                         case 'Part Name':
-                          return <td key={h} style={{ padding:'0.75rem', fontWeight:'500', whiteSpace:'normal', wordBreak:'break-word', lineHeight:'1.4' }} title={p.product_name||''}>{p.product_name||'-'}</td>;
+                          return <td key={h} className="col-part-name" title={p.product_name||''}>{p.product_name||'-'}</td>;
                         case 'Part No.':
-                          return <td key={h} style={{ padding:'0.75rem', fontFamily:'monospace', color:'var(--text-secondary)' }}>{p.part_number||'-'}</td>;
+                          return <td key={h} style={{ fontFamily:'monospace', color:'var(--text-secondary)' }}>{p.part_number||'-'}</td>;
                         case 'Location':
-                          return <td key={h} style={{ padding:'0.75rem' }} title={p.location||''}>{p.location||'-'}</td>;
+                          return <td key={h} title={p.location||''}>{(p.location||'-').replace(/,(?=\S)/g, ', ')}</td>;
                         case 'QTY':
-                          return <td key={h} style={{ padding:'0.75rem', textAlign:'center', color:'var(--accent-primary)', fontWeight:'bold' }}>{p.quantity||'-'}</td>;
+                          return <td key={h} style={{ textAlign:'center', color:'var(--accent-primary)', fontWeight:'bold' }}>{p.quantity||'-'}</td>;
                         case 'Business Type':
-                          return <td key={h} style={{ padding:'0.75rem' }}>{p.service_type || 'Supply'}</td>;
+                          return <td key={h}>{(p.service_type || 'Supply').replace(' and ', ' & ')}</td>;
                         case 'Payment':
-                          return <td key={h} style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{p.payment_mode || 'pre-payment'}</td>;
+                          return <td key={h} className="col-nowrap" style={{ color:'var(--text-secondary)' }}>{p.payment_mode || 'pre-payment'}</td>;
                         case 'Condition':
                           return (
-                            <td key={h} style={{ padding:'0.75rem' }}>
-                              <span style={{ display:'inline-block', padding:'0.2rem 0.55rem', borderRadius:'4px', fontSize:'0.78rem', fontWeight:600, background:(p.equipment_condition==='Refurbished')?'rgba(234,179,8,0.15)':'rgba(34,197,94,0.15)', color:(p.equipment_condition==='Refurbished')?'#b45309':'#15803d' }}>
+                            <td key={h}>
+                              <span className="buyer-tag" style={{ background:(p.equipment_condition==='Refurbished')?'rgba(234,179,8,0.15)':'rgba(34,197,94,0.15)', color:(p.equipment_condition==='Refurbished')?'#b45309':'#15803d' }}>
                                 {p.equipment_condition || 'New'}
                               </span>
                             </td>
                           );
                         case 'Warranty':
-                          return <td key={h} style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{p.warranty || '—'}</td>;
+                          return <td key={h} style={{ color:'var(--text-secondary)' }}>{p.warranty || '—'}</td>;
                         case 'Last Updated':
                           return (
-                            <td key={h} style={{ padding:'0.75rem', fontSize:'0.85rem', color:'var(--text-secondary)' }}>
-                              {(() => { const d = p.last_updated || p.updated_at || p.created_at; return d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'; })()}
+                            <td key={h} className="col-nowrap" style={{ color:'var(--text-secondary)' }}>
+                              {(() => { const d = p.last_updated || p.updated_at || p.created_at; return d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' }) : '-'; })()}
                             </td>
                           );
                         case 'Action':
                           return (
-                            <td key={h} style={{ padding:'0.75rem' }}>
+                            <td key={h} className="buyer-action-col">
                               <button className="btn btn-primary" disabled={sending}
-                                style={{ padding:'0.4rem 0.8rem', fontSize:'0.85rem', display:'inline-flex', alignItems:'center', gap:'0.4rem', minWidth:130, opacity:sending?0.7:1, cursor:sending?'not-allowed':'pointer' }}
+                                style={{ padding:'0.35rem 0.65rem', fontSize:'0.75rem', whiteSpace:'nowrap', display:'inline-flex', alignItems:'center', gap:'0.35rem', opacity:sending?0.7:1, cursor:sending?'not-allowed':'pointer' }}
                                 onClick={() => openComposeModal(p)}>
                                 {sending ? (<><span className="spinner" style={{ width:14, height:14, borderWidth:2 }}/> Sending...</>) : (<>Send Inquiry</>)}
                               </button>
                             </td>
                           );
                         default:
-                          return <td key={h} style={{ padding:'0.75rem' }}>—</td>;
+                          return <td key={h}>—</td>;
                       }
                     };
 
                     return (
-                      <tr key={p.id} style={{ borderBottom:'1px solid var(--border-color)', transition:'background 0.15s', background: isBulkSelected ? 'rgba(37, 99, 235, 0.05)' : 'transparent' }}
-                          onMouseEnter={e=>e.currentTarget.style.background = isBulkSelected ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg-card-hover)'}
-                          onMouseLeave={e=>e.currentTarget.style.background = isBulkSelected ? 'rgba(37, 99, 235, 0.05)' : 'transparent'}>
+                      <tr key={p.id} className={isBulkSelected ? 'selected' : ''}>
                         {tableHeaders.map(h => renderCell(h))}
                       </tr>
                     );
@@ -2161,14 +2287,14 @@ export default function BuyerDashboard() {
                     })
                     .map((sc, i) => (
                       <tr key={`incompat-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(245,158,11,0.25)', background:'rgba(245,158,11,0.08)' }}>
-                        <td style={{ padding:'0.75rem 0.5rem', textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
+                        <td style={{ textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
                         {isSearchActive && (
-                          <td style={{ padding:'0.75rem' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
+                          <td><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
                         )}
-                        <td style={{ padding:'0.75rem', fontWeight:'600' }}>{sc.spec.equipment}</td>
-                        <td style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{sc.spec.manufacturer || '-'}</td>
-                        <td style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{sc.spec.model || '-'}</td>
-                        <td colSpan={2} style={{ padding:'0.75rem' }}>
+                        <td style={{ fontWeight:'600' }}>{sc.spec.equipment}</td>
+                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.manufacturer || '-'}</td>
+                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.model || '-'}</td>
+                        <td colSpan={2}>
                           <span style={{
                             display:'inline-flex', alignItems:'center', gap:'0.3rem',
                             padding:'0.2rem 0.6rem', borderRadius:'1rem', fontSize:'0.72rem', fontWeight:'600',
@@ -2177,9 +2303,9 @@ export default function BuyerDashboard() {
                             Different Specs
                           </span>
                         </td>
-                        <td style={{ padding:'0.75rem', color:'var(--text-muted)' }}>—</td>
-                        <td style={{ padding:'0.75rem', fontWeight:'bold', color:'#d97706' }}>{sc.incompatibleCount}</td>
-                        <td colSpan={6} style={{ padding:'0.75rem' }}>
+                        <td style={{ color:'var(--text-muted)' }}>—</td>
+                        <td style={{ fontWeight:'bold', color:'#d97706' }}>{sc.incompatibleCount}</td>
+                        <td colSpan={7}>
                           <button
                             className="btn btn-primary"
                             onClick={() => {
@@ -2199,6 +2325,9 @@ export default function BuyerDashboard() {
                           >
                             Explore Compatible Options
                           </button>
+                            <button type="button" className="btn request-stock-btn" style={{ marginLeft:'0.5rem' }} disabled={requestedKeys.has(requestKey(specRequest(sc.spec)))} onClick={() => openStockRequest(specRequest(sc.spec))}>
+                              {requestedKeys.has(requestKey(specRequest(sc.spec))) ? 'Requested' : 'Request Exact Item'}
+                            </button>
                         </td>
                       </tr>
                     ))
@@ -2215,14 +2344,14 @@ export default function BuyerDashboard() {
                     })
                     .map((sc, i) => (
                       <tr key={`unavail-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(239,68,68,0.25)', background:'rgba(239,68,68,0.08)' }}>
-                        <td style={{ padding:'0.75rem 0.5rem', textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
+                        <td style={{ textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
                         {isSearchActive && (
-                          <td style={{ padding:'0.75rem' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
+                          <td><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
                         )}
-                        <td style={{ padding:'0.75rem', fontWeight:'600' }}>{sc.spec.equipment}</td>
-                        <td style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{sc.spec.manufacturer || '-'}</td>
-                        <td style={{ padding:'0.75rem', color:'var(--text-secondary)' }}>{sc.spec.model || '-'}</td>
-                        <td colSpan={2} style={{ padding:'0.75rem' }}>
+                        <td style={{ fontWeight:'600' }}>{sc.spec.equipment}</td>
+                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.manufacturer || '-'}</td>
+                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.model || '-'}</td>
+                        <td colSpan={2}>
                           <span style={{
                             display:'inline-flex', alignItems:'center', gap:'0.3rem',
                             padding:'0.2rem 0.6rem', borderRadius:'1rem', fontSize:'0.72rem', fontWeight:'600',
@@ -2231,20 +2360,14 @@ export default function BuyerDashboard() {
                             Not Available
                           </span>
                         </td>
-                        <td style={{ padding:'0.75rem', color:'var(--text-muted)' }}>—</td>
-                        <td style={{ padding:'0.75rem', fontWeight:'bold', color:'#dc2626' }}>0</td>
-                        <td colSpan={6} style={{ padding:'0.75rem' }}>
+                        <td style={{ color:'var(--text-muted)' }}>—</td>
+                        <td style={{ fontWeight:'bold', color:'#dc2626' }}>0</td>
+                        <td colSpan={7}>
                           <div style={{ display:'flex', alignItems:'center', gap:'0.6rem', flexWrap:'nowrap' }}>
-                            <span style={{
-                              padding:'0.35rem 0.8rem', fontSize:'0.78rem', borderRadius:'var(--radius-full)',
-                              background:'rgba(239,68,68,0.12)', color:'#dc2626',
-                              border:'1px solid rgba(239,68,68,0.25)',
-                              display:'inline-flex', alignItems:'center', gap:'0.35rem',
-                              fontWeight:'600', whiteSpace:'nowrap'
-                            }}>
-                              Not in Market
-                            </span>
-                            <span style={{ fontSize:'0.78rem', color:'#dc2626', fontStyle:'italic', lineHeight:'1.3', whiteSpace:'nowrap' }}>
+                            <button type="button" className="btn request-stock-btn" disabled={requestedKeys.has(requestKey(specRequest(sc.spec)))} onClick={() => openStockRequest(specRequest(sc.spec))}>
+                              {requestedKeys.has(requestKey(specRequest(sc.spec))) ? 'Requested' : 'Request Stock'}
+                            </button>
+                            <span style={{ fontSize:'0.78rem', color:'#dc2626', fontStyle:'italic', lineHeight:'1.3' }}>
                               {sc.reason || 'Equipment is not available in MarineStockHub Marketplace'}
                             </span>
                           </div>
@@ -4021,6 +4144,25 @@ export default function BuyerDashboard() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ═══ SIGN-IN PROMPT (visitors sending an enquiry) ═══ */}
+      {enquiryGate && isGuest && (
+        <EnquiryGateModal products={enquiryGate.products} request={enquiryGate.request} saved={enquiryGate.saved} onClose={() => setEnquiryGate(null)} />
+      )}
+      {stockRequest && !isGuest && (
+        <RequestStockModal token={token} initial={stockRequest} onClose={() => setStockRequest(null)}
+          onSent={(sent) => {
+            // Also mark what was clicked, in case the wording was changed before sending
+            setRequestedKeys(prev => new Set(prev).add(requestKey(sent)).add(requestKey(stockRequest)));
+            setStockRequest(null);
+          }} />
+      )}
+
+      {/* ═══ MY MARKETPLACE (reseller wish list) ═══ */}
+      {showWishlist && isReseller && (
+        <WishlistModal token={token} items={wishlist} results={wishlistResultById} onClose={() => setShowWishlist(false)}
+          onChange={items => { setWishlist(items); setWishlistOn(true); }} />
       )}
 
       {/* ═══ SHIP MARKET AVAILABILITY EXPORT MODAL ═══ */}
