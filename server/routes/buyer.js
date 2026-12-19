@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { sendInquiryEmail, sendProviderNotification, sendBulkInquiryEmail, buildBulkInquiryDraft } from '../utils/email.js';
+import { sendInquiryEmail, sendProviderNotification, sendBulkInquiryEmail, buildBulkInquiryDraft, buildBulkInquiryEmailHTML } from '../utils/email.js';
 import { debitWallet, creditWallet, getWalletSettings } from '../utils/wallet.js';
 
 const router = Router();
@@ -120,97 +120,265 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
   }
 });
 
+let mailRefStorageReady = null;
+async function ensureMailRefStorage() {
+  if (!mailRefStorageReady) {
+    mailRefStorageReady = (async () => {
+      await sql`CREATE SEQUENCE IF NOT EXISTS bulk_mail_ref_seq START WITH 100001 INCREMENT BY 1`;
+      await sql`
+        CREATE TABLE IF NOT EXISTS mail_references (
+          ref_number BIGINT PRIMARY KEY,
+          used_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `;
+    })().catch(err => {
+      mailRefStorageReady = null;
+      throw err;
+    });
+  }
+  return mailRefStorageReady;
+}
+
+// Allocate a fresh, never-repeating bulk mail reference number for preview
+async function reserveMailRef() {
+  await ensureMailRefStorage();
+  const [seqRow] = await sql`SELECT nextval('bulk_mail_ref_seq')::bigint AS ref_number`;
+  await sql`INSERT INTO mail_references (ref_number) VALUES (${seqRow.ref_number})`;
+  return String(seqRow.ref_number);
+}
+
+// Atomically claim a reserved reference number when actually sending (or mint a fresh one so it never repeats)
+async function claimMailRef(candidateRef) {
+  await ensureMailRefStorage();
+  const parsed = Number(candidateRef);
+  if (Number.isInteger(parsed) && parsed > 0) {
+    const claimed = await sql`
+      UPDATE mail_references
+      SET used_at = NOW()
+      WHERE ref_number = ${parsed} AND used_at IS NULL
+      RETURNING ref_number
+    `;
+    if (claimed.length > 0) {
+      return String(claimed[0].ref_number);
+    }
+  }
+  const [seqRow] = await sql`SELECT nextval('bulk_mail_ref_seq')::bigint AS ref_number`;
+  await sql`INSERT INTO mail_references (ref_number, used_at) VALUES (${seqRow.ref_number}, NOW())`;
+  return String(seqRow.ref_number);
+}
+
+// Shared validation, product lookup, frozen-vendor guard, and vendor grouping for bulk enquiry preview & send
+async function prepareBulkEnquiryContext(req) {
+  if (req.user.role === 'reseller') {
+    return {
+      status: 403,
+      body: {
+        error: 'Manual enquiries to individual seller accounts are restricted for reseller accounts.',
+        resellerRestricted: true,
+      },
+    };
+  }
+
+  const { product_ids, selections, destination_location, delivery_requirements } = req.body;
+  const rawIds = Array.isArray(product_ids)
+    ? product_ids
+    : Array.isArray(selections)
+      ? selections.map(s => s?.product_id)
+      : [];
+  const uniqueProductIds = [...new Set(rawIds.map(Number).filter(id => Number.isInteger(id) && id > 0))];
+
+  if (uniqueProductIds.length === 0) {
+    return { status: 400, body: { error: 'Please select at least one product for bulk enquiry.' } };
+  }
+
+  const eta = delivery_requirements?.eta || req.body.eta;
+  const etd = delivery_requirements?.etd || req.body.etd || null;
+  const vesselName = (delivery_requirements?.vessel_name || req.body.vessel_name || req.body.vesselName || '').toString().trim() || null;
+  const minQuantity = delivery_requirements?.quantity || req.body.quantity || 1;
+
+  if (!destination_location || !destination_location.toString().trim()) {
+    return { status: 400, body: { error: 'Destination location is required.' } };
+  }
+  if (!eta || !eta.toString().trim()) {
+    return { status: 400, body: { error: 'ETA is compulsory for sending a bulk enquiry.' } };
+  }
+
+  const buyerProfile = await sql`
+    SELECT b.id, b.email AS buyer_email, u.username AS buyer_name
+    FROM buyers b
+    JOIN users u ON b.user_id = u.id
+    WHERE b.user_id = ${req.user.id}
+  `;
+  if (buyerProfile.length === 0) {
+    return { status: 403, body: { error: 'Only registered buyers can send bulk enquiries.' } };
+  }
+  const { id: buyer_id, buyer_email: buyerEmail, buyer_name: buyerName } = buyerProfile[0];
+
+  const productRows = await sql`
+    SELECT p.*, pr.id AS vendor_id, pr.company_name AS vendor_company_name,
+           pr.email AS vendor_email, pr.frozen_at AS vendor_frozen_at,
+           u.username AS vendor_username
+    FROM products p
+    JOIN providers pr ON pr.id = p.provider_id
+    JOIN users u ON u.id = pr.user_id
+    WHERE p.id = ANY(${uniqueProductIds})
+    ORDER BY pr.id ASC, p.id ASC
+  `;
+
+  if (productRows.length === 0) {
+    return { status: 404, body: { error: 'None of the selected products were found.' } };
+  }
+
+  const frozenProduct = productRows.find(r => r.vendor_frozen_at !== null);
+  if (frozenProduct) {
+    return {
+      status: 409,
+      body: {
+        error: `Product "${frozenProduct.product_name || frozenProduct.category}" belongs to a seller that is currently unavailable. Please remove it from your selection.`,
+      },
+    };
+  }
+
+  const vendorGroups = new Map();
+  for (const row of productRows) {
+    if (!vendorGroups.has(row.vendor_id)) {
+      vendorGroups.set(row.vendor_id, {
+        provider_id: row.vendor_id,
+        company_name: row.vendor_company_name || row.vendor_username || 'Vendor',
+        vendor_email: row.vendor_email,
+        products: [],
+      });
+    }
+    vendorGroups.get(row.vendor_id).products.push(row);
+  }
+
+  const cleanDestination = destination_location.toString().trim();
+  const cleanEta = eta.toString().trim();
+  const cleanEtd = etd ? etd.toString().trim() : null;
+  const deliveryRequirements = {
+    eta: cleanEta,
+    etd: cleanEtd,
+    vessel_name: vesselName,
+    quantity: minQuantity,
+  };
+
+  return {
+    buyer_id,
+    buyerEmail,
+    buyerName,
+    productRows,
+    vendorGroups,
+    cleanDestination,
+    cleanEta,
+    cleanEtd,
+    vesselName,
+    deliveryRequirements,
+  };
+}
+
+// ─── POST /bulk-inquiries/preview — Build complete vendor emails (with unique Ref #) before sending ───
+router.post('/bulk-inquiries/preview', authenticateToken, async (req, res) => {
+  try {
+    const ctx = await prepareBulkEnquiryContext(req);
+    if (ctx.status) return res.status(ctx.status).json(ctx.body);
+
+    const { productRows, vendorGroups, cleanDestination, deliveryRequirements } = ctx;
+    const vendorDrafts = [];
+
+    for (const group of vendorGroups.values()) {
+      const mailRef = await reserveMailRef();
+      const draft = buildBulkInquiryDraft({
+        vendorName: group.company_name,
+        products: group.products,
+        deliveryPort: cleanDestination,
+        deliveryRequirements,
+        mailRef,
+      });
+      const html = buildBulkInquiryEmailHTML({
+        vendorName: group.company_name,
+        products: group.products,
+        deliveryPort: cleanDestination,
+        deliveryRequirements,
+        mailRef,
+      });
+
+      vendorDrafts.push({
+        provider_id: group.provider_id,
+        company_name: group.company_name,
+        provider_email: group.vendor_email,
+        mailRef,
+        product_count: group.products.length,
+        products: group.products.map(p => ({
+          id: p.id,
+          product_name: p.product_name || p.category,
+          category: p.category || '',
+          part_number: p.part_number || '',
+          brand: p.brand || '',
+          model_number: p.model_number || '',
+          equipment_condition: p.equipment_condition || 'New',
+          quantity: p.quantity ?? 0,
+        })),
+        subject: draft.subject,
+        customGreeting: draft.defaultGreeting,
+        customIntro: draft.defaultIntro,
+        customClosing: draft.defaultClosing,
+        customSignature: draft.defaultSignature,
+        additionalNotes: '',
+        deliveryDetails: {
+          vessel_name: deliveryRequirements.vessel_name || '',
+          destination_location: cleanDestination,
+          eta: deliveryRequirements.eta || '',
+          etd: deliveryRequirements.etd || '',
+          quantity: String(deliveryRequirements.quantity ?? '1'),
+        },
+        body: draft.text,
+        html,
+      });
+    }
+
+    res.json({
+      totalProducts: productRows.length,
+      totalVendors: vendorGroups.size,
+      destination_location: cleanDestination,
+      deliveryRequirements,
+      issuedDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }),
+      vendorDrafts,
+    });
+  } catch (error) {
+    console.error('Error previewing bulk inquiry:', error);
+    res.status(500).json({ error: 'Internal server error while preparing bulk enquiry preview' });
+  }
+});
+
 // ─── POST /bulk-inquiries — Group selected products by vendor & send 1 email per vendor ───
 router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
   try {
-    if (req.user.role === 'reseller') {
-      return res.status(403).json({
-        error: 'Manual enquiries to individual seller accounts are restricted for reseller accounts.',
-        resellerRestricted: true,
-      });
-    }
+    const ctx = await prepareBulkEnquiryContext(req);
+    if (ctx.status) return res.status(ctx.status).json(ctx.body);
 
-    const { product_ids, selections, destination_location, delivery_requirements, cc, bcc } = req.body;
-    const rawIds = Array.isArray(product_ids)
-      ? product_ids
-      : Array.isArray(selections)
-        ? selections.map(s => s?.product_id)
-        : [];
-    const uniqueProductIds = [...new Set(rawIds.map(Number).filter(id => Number.isInteger(id) && id > 0))];
+    const { cc, bcc, vendor_refs, vendor_drafts } = req.body;
+    const {
+      buyer_id,
+      productRows,
+      vendorGroups,
+      cleanDestination,
+      cleanEta,
+      cleanEtd,
+      vesselName,
+      deliveryRequirements,
+    } = ctx;
 
-    if (uniqueProductIds.length === 0) {
-      return res.status(400).json({ error: 'Please select at least one product for bulk enquiry.' });
-    }
-
-    const eta = delivery_requirements?.eta || req.body.eta;
-    const etd = delivery_requirements?.etd || req.body.etd || null;
-    const vesselName = (delivery_requirements?.vessel_name || req.body.vessel_name || req.body.vesselName || '').toString().trim() || null;
-    const minQuantity = delivery_requirements?.quantity || req.body.quantity || 1;
-
-    if (!destination_location || !destination_location.toString().trim()) {
-      return res.status(400).json({ error: 'Destination location is required.' });
-    }
-    if (!eta || !eta.toString().trim()) {
-      return res.status(400).json({ error: 'ETA is compulsory for sending a bulk enquiry.' });
-    }
-
-    const buyerProfile = await sql`
-      SELECT b.id, b.email AS buyer_email, u.username AS buyer_name
-      FROM buyers b
-      JOIN users u ON b.user_id = u.id
-      WHERE b.user_id = ${req.user.id}
-    `;
-    if (buyerProfile.length === 0) {
-      return res.status(403).json({ error: 'Only registered buyers can send bulk enquiries.' });
-    }
-    const { id: buyer_id, buyer_email: buyerEmail, buyer_name: buyerName } = buyerProfile[0];
-
-    // Look up all selected products and their owning vendors authoritatively from DB
-    const productRows = await sql`
-      SELECT p.*, pr.id AS vendor_id, pr.company_name AS vendor_company_name,
-             pr.email AS vendor_email, pr.frozen_at AS vendor_frozen_at,
-             u.username AS vendor_username
-      FROM products p
-      JOIN providers pr ON pr.id = p.provider_id
-      JOIN users u ON u.id = pr.user_id
-      WHERE p.id = ANY(${uniqueProductIds})
-      ORDER BY pr.id ASC, p.id ASC
-    `;
-
-    if (productRows.length === 0) {
-      return res.status(404).json({ error: 'None of the selected products were found.' });
-    }
-
-    const frozenProduct = productRows.find(r => r.vendor_frozen_at !== null);
-    if (frozenProduct) {
-      return res.status(409).json({
-        error: `Product "${frozenProduct.product_name || frozenProduct.category}" belongs to a seller that is currently unavailable. Please remove it from your selection.`,
-      });
-    }
-
-    // Group selected products automatically by vendor ID (provider_id)
-    const vendorGroups = new Map();
-    for (const row of productRows) {
-      if (!vendorGroups.has(row.vendor_id)) {
-        vendorGroups.set(row.vendor_id, {
-          provider_id: row.vendor_id,
-          company_name: row.vendor_company_name || row.vendor_username || 'Vendor',
-          vendor_email: row.vendor_email,
-          products: [],
-        });
+    const draftByProvider = new Map();
+    if (Array.isArray(vendor_drafts)) {
+      for (const d of vendor_drafts) {
+        if (d && d.provider_id != null) draftByProvider.set(String(d.provider_id), d);
       }
-      vendorGroups.get(row.vendor_id).products.push(row);
+    } else if (vendor_drafts && typeof vendor_drafts === 'object') {
+      for (const [pid, d] of Object.entries(vendor_drafts)) {
+        if (d) draftByProvider.set(String(pid), d);
+      }
     }
-
-    const cleanDestination = destination_location.toString().trim();
-    const cleanEta = eta.toString().trim();
-    const cleanEtd = etd ? etd.toString().trim() : null;
-    const deliveryRequirements = {
-      eta: cleanEta,
-      etd: cleanEtd,
-      vessel_name: vesselName,
-      quantity: minQuantity,
-    };
 
     // Register inquiries in DB and send ONE consolidated email per vendor
     let emailsSent = 0;
@@ -218,25 +386,72 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
     const vendorSummaries = [];
 
     for (const group of vendorGroups.values()) {
+      const editedDraft = draftByProvider.get(String(group.provider_id)) || {};
+      const mailRef = await claimMailRef(editedDraft.mailRef ?? vendor_refs?.[group.provider_id]);
+
+      const editedDelivery = editedDraft.deliveryDetails || {};
+      const finalDestination = String(editedDelivery.destination_location ?? cleanDestination).trim() || cleanDestination;
+      const finalEta = String(editedDelivery.eta ?? cleanEta).trim() || cleanEta;
+      const finalEtd = editedDelivery.etd !== undefined
+        ? (String(editedDelivery.etd).trim() || null)
+        : cleanEtd;
+      const finalVessel = editedDelivery.vessel_name !== undefined
+        ? (String(editedDelivery.vessel_name).trim() || null)
+        : vesselName;
+      const finalDeliveryRequirements = {
+        eta: finalEta,
+        etd: finalEtd,
+        vessel_name: finalVessel,
+        quantity: String(editedDelivery.quantity ?? deliveryRequirements.quantity ?? '1').trim() || '1',
+      };
+
+      const productOverrideById = new Map();
+      if (Array.isArray(editedDraft.products)) {
+        for (const ep of editedDraft.products) {
+          if (ep && ep.id != null) productOverrideById.set(Number(ep.id), ep);
+        }
+      }
+
+      const effectiveProducts = group.products.map((p, idx) => {
+        const ov = productOverrideById.get(Number(p.id)) || (Array.isArray(editedDraft.products) ? editedDraft.products[idx] : null);
+        if (!ov) return p;
+        return {
+          ...p,
+          product_name: ov.product_name !== undefined ? String(ov.product_name) : p.product_name,
+          category: ov.category !== undefined ? String(ov.category) : p.category,
+          brand: ov.brand !== undefined ? String(ov.brand) : p.brand,
+          model_number: ov.model_number !== undefined ? String(ov.model_number) : p.model_number,
+          part_number: ov.part_number !== undefined ? String(ov.part_number) : p.part_number,
+          equipment_condition: ov.equipment_condition !== undefined ? String(ov.equipment_condition) : p.equipment_condition,
+          quantity: ov.quantity !== undefined ? (String(ov.quantity).trim() || '0') : p.quantity,
+        };
+      });
+
       for (const product of group.products) {
         await sql`
           INSERT INTO inquiries (
             buyer_id, provider_id, product_id, destination_location, eta, etd, vessel_name, target_price, broadcast_id, cc, bcc
           )
           VALUES (
-            ${buyer_id}, ${group.provider_id}, ${product.id}, ${cleanDestination}, ${cleanEta}, ${cleanEtd},
-            ${vesselName}, NULL, ${crypto.randomUUID()}, ${cc || null}, ${bcc || null}
+            ${buyer_id}, ${group.provider_id}, ${product.id}, ${finalDestination}, ${finalEta}, ${finalEtd},
+            ${finalVessel}, NULL, ${crypto.randomUUID()}, ${cc || null}, ${bcc || null}
           )
         `;
       }
 
       const draft = buildBulkInquiryDraft({
         vendorName: group.company_name,
-        buyerName,
-        buyerEmail,
-        products: group.products,
-        deliveryPort: cleanDestination,
-        deliveryRequirements,
+        products: effectiveProducts,
+        deliveryPort: finalDestination,
+        deliveryRequirements: finalDeliveryRequirements,
+        mailRef,
+        customSubject: editedDraft.subject,
+        customGreeting: editedDraft.customGreeting,
+        customIntro: editedDraft.customIntro,
+        customClosing: editedDraft.customClosing,
+        customSignature: editedDraft.customSignature,
+        additionalNotes: editedDraft.additionalNotes,
+        customText: editedDraft.customText,
       });
 
       let emailStatus = 'sent';
@@ -245,11 +460,17 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
         await sendBulkInquiryEmail({
           vendorName: group.company_name,
           vendorEmail: group.vendor_email,
-          buyerName,
-          buyerEmail,
-          products: group.products,
-          deliveryPort: cleanDestination,
-          deliveryRequirements,
+          products: effectiveProducts,
+          deliveryPort: finalDestination,
+          deliveryRequirements: finalDeliveryRequirements,
+          mailRef,
+          customSubject: editedDraft.subject,
+          customGreeting: editedDraft.customGreeting,
+          customIntro: editedDraft.customIntro,
+          customClosing: editedDraft.customClosing,
+          customSignature: editedDraft.customSignature,
+          additionalNotes: editedDraft.additionalNotes,
+          customText: editedDraft.customText,
           cc: cc || null,
           bcc: bcc || null,
         });
@@ -264,13 +485,15 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
         provider_id: group.provider_id,
         company_name: group.company_name,
         provider_email: group.vendor_email,
-        product_count: group.products.length,
-        products: group.products.map(p => ({
+        mailRef,
+        product_count: effectiveProducts.length,
+        products: effectiveProducts.map(p => ({
           id: p.id,
           product_name: p.product_name || p.category,
           part_number: p.part_number || '',
           brand: p.brand || '',
           model_number: p.model_number || '',
+          quantity: p.quantity ?? 0,
         })),
         emailStatus,
         emailError,

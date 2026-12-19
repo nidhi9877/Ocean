@@ -220,6 +220,16 @@ export async function initDatabase() {
       )
     `;
 
+    // Guaranteed unique, never-repeating reference numbers for bulk enquiry emails
+    await sql`CREATE SEQUENCE IF NOT EXISTS bulk_mail_ref_seq START WITH 100001 INCREMENT BY 1`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS mail_references (
+        ref_number BIGINT PRIMARY KEY,
+        used_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `;
+
     // Execute ALTER TABLE in parallel
     try {
       await Promise.all([

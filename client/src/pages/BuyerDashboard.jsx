@@ -188,6 +188,9 @@ export default function BuyerDashboard() {
   const [showBcc, setShowBcc] = useState(false);
   const [showSendDropdown, setShowSendDropdown] = useState(false);
   const [selectedBulkProducts, setSelectedBulkProducts] = useState([]);
+  const [loadingBulkPreview, setLoadingBulkPreview] = useState(false);
+  const [bulkPreviewModal, setBulkPreviewModal] = useState(null);
+  const [bulkPreviewViewMode, setBulkPreviewViewMode] = useState('formal');
   const [sendingBulk, setSendingBulk] = useState(false);
   const [bulkResultModal, setBulkResultModal] = useState(null);
   const [equipmentSearch, setEquipmentSearch] = useState('');
@@ -1128,11 +1131,11 @@ export default function BuyerDashboard() {
       toast.error('Please select ETA in the Inquiry Details section (compulsory).');
       return;
     }
-    if (sendingBulk) return;
+    if (loadingBulkPreview || sendingBulk) return;
 
-    setSendingBulk(true);
+    setLoadingBulkPreview(true);
     try {
-      const res = await axios.post(`${API}/buyer/bulk-inquiries`, {
+      const res = await axios.post(`${API}/buyer/bulk-inquiries/preview`, {
         product_ids: selectedBulkProducts.map(p => p.id),
         destination_location: inquiryMeta.destination.trim(),
         delivery_requirements: {
@@ -1143,11 +1146,157 @@ export default function BuyerDashboard() {
         },
       }, { headers: { Authorization: `Bearer ${token}` } });
 
+      setBulkPreviewViewMode('formal');
+      setBulkPreviewModal({
+        ...res.data,
+        product_ids: selectedBulkProducts.map(p => p.id),
+      });
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to prepare bulk enquiry preview.');
+    } finally {
+      setLoadingBulkPreview(false);
+    }
+  };
+
+  const updateBulkDraft = (providerId, patch) => {
+    setBulkPreviewModal(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        vendorDrafts: (prev.vendorDrafts || []).map(d =>
+          d.provider_id === providerId ? { ...d, ...patch } : d
+        ),
+      };
+    });
+  };
+
+  const updateBulkDraftProduct = (providerId, productId, productIndex, field, value) => {
+    setBulkPreviewModal(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        vendorDrafts: (prev.vendorDrafts || []).map(d => {
+          if (d.provider_id !== providerId) return d;
+          return {
+            ...d,
+            products: (d.products || []).map((p, idx) =>
+              (p.id != null ? p.id === productId : idx === productIndex) ? { ...p, [field]: value } : p
+            ),
+          };
+        }),
+      };
+    });
+  };
+
+  const updateBulkDraftDelivery = (providerId, field, value) => {
+    setBulkPreviewModal(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        vendorDrafts: (prev.vendorDrafts || []).map(d => {
+          if (d.provider_id !== providerId) return d;
+          return {
+            ...d,
+            deliveryDetails: {
+              ...(d.deliveryDetails || {}),
+              [field]: value,
+            },
+          };
+        }),
+      };
+    });
+  };
+
+  const buildLivePlainText = (draft, issuedDate) => {
+    if (draft.editedFullText) return draft.customText ?? '';
+    const dd = draft.deliveryDetails || {};
+    const divider = '------------------------------------------------------------------------';
+    const textItems = (draft.products || []).map((p, idx) => [
+      `Item ${idx + 1}: ${p.product_name || p.category || 'Product'}`,
+      `  - Equipment / Category : ${p.category || 'N/A'}`,
+      `  - Manufacturer / Brand : ${p.brand || 'N/A'}`,
+      `  - Model Number         : ${p.model_number || 'N/A'}`,
+      `  - Part Number          : ${p.part_number || 'N/A'}`,
+      `  - Condition            : ${p.equipment_condition || 'New'}`,
+      `  - Listed Stock         : ${p.quantity ?? 'N/A'}`,
+    ].join('\n')).join('\n\n');
+    const extraNotes = (draft.additionalNotes || '').trim();
+    return [
+      `Date: ${issuedDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}`,
+      ...(draft.mailRef ? [`Enquiry Reference No.: #${draft.mailRef}`] : []),
+      '',
+      `To,`,
+      `${draft.company_name}`,
+      '',
+      `Subject: ${draft.subject || ''}`,
+      '',
+      draft.customGreeting || `Dear ${draft.company_name} Team,`,
+      '',
+      `Greetings from MarineStockHub.`,
+      '',
+      draft.customIntro || '',
+      '',
+      `ITEMIZED REQUIREMENT`,
+      divider,
+      textItems,
+      divider,
+      '',
+      `DELIVERY & VESSEL DETAILS`,
+      divider,
+      `  - Vessel Name             : ${dd.vessel_name || 'N/A'}`,
+      `  - Destination Port        : ${dd.destination_location || 'N/A'}`,
+      `  - Expected Arrival (ETA)  : ${dd.eta || 'N/A'}`,
+      `  - Expected Departure (ETD): ${dd.etd || 'N/A'}`,
+      `  - Minimum Qty Required    : ${dd.quantity || '1'}`,
+      divider,
+      ...(extraNotes ? ['', `ADDITIONAL NOTES`, divider, extraNotes, divider] : []),
+      '',
+      draft.customClosing || '',
+      '',
+      `Thank you and best regards,`,
+      '',
+      draft.customSignature || `MarineStockHub Procurement Desk\nMarineStockHub Maritime Marketplace`,
+    ].join('\n');
+  };
+
+  const handleConfirmSendBulkEnquiry = async () => {
+    if (!bulkPreviewModal || sendingBulk) return;
+
+    const vendorRefs = {};
+    const vendorDraftsPayload = {};
+    for (const draft of bulkPreviewModal.vendorDrafts || []) {
+      vendorRefs[draft.provider_id] = draft.mailRef;
+      vendorDraftsPayload[draft.provider_id] = {
+        provider_id: draft.provider_id,
+        mailRef: draft.mailRef,
+        subject: draft.subject,
+        customGreeting: draft.customGreeting,
+        customIntro: draft.customIntro,
+        customClosing: draft.customClosing,
+        customSignature: draft.customSignature,
+        additionalNotes: draft.additionalNotes || '',
+        deliveryDetails: draft.deliveryDetails,
+        products: draft.products,
+        ...(draft.editedFullText && draft.customText?.trim() ? { customText: draft.customText } : {}),
+      };
+    }
+
+    setSendingBulk(true);
+    try {
+      const res = await axios.post(`${API}/buyer/bulk-inquiries`, {
+        product_ids: bulkPreviewModal.product_ids,
+        destination_location: bulkPreviewModal.destination_location,
+        delivery_requirements: bulkPreviewModal.deliveryRequirements,
+        vendor_refs: vendorRefs,
+        vendor_drafts: vendorDraftsPayload,
+      }, { headers: { Authorization: `Bearer ${token}` } });
+
       if (res.data?.emailsFailed > 0) {
         toast.success(res.data.message, { duration: 6000 });
       } else {
         toast.success(res.data?.message || 'Bulk enquiry sent successfully!', { duration: 6000 });
       }
+      setBulkPreviewModal(null);
       setBulkResultModal(res.data);
       setSelectedBulkProducts([]);
     } catch (err) {
@@ -1228,7 +1377,7 @@ export default function BuyerDashboard() {
     const sellerName = product.provider_username || product.company_name || 'Seller';
     const productName = product.product_name || product.category || 'N/A';
     const subject = `Purchase Inquiry: ${productName} — MarineStockHub Marketplace`;
-    const body = `Dear ${sellerName} Team,\n\nI am interested in purchasing the following listed product:\n\n- Product: ${productName}\n- Brand: ${product.brand || 'N/A'}\n- Model: ${product.model_number || 'N/A'}\n- Part Number: ${product.part_number || 'N/A'}\n\nDelivery Details:\n- Destination Port: ${inquiryMeta.destination.trim()}\n- ETA: ${inquiryMeta.eta.trim()}\n- ETD: ${inquiryMeta.etd ? inquiryMeta.etd.trim() : 'N/A'}\n- Vessel Name: ${inquiryMeta.vesselName ? inquiryMeta.vesselName.trim() : 'N/A'}\n- Minimum Quantity Required: ${filters.minQty}\n\nPlease let me know if you can fulfill this request and provide a price quote.\n\nBest regards,\n${user?.username || 'Buyer'}`;
+    const body = `Dear ${sellerName} Team,\n\nI am interested in purchasing the following listed product:\n\n- Product: ${productName}\n- Brand: ${product.brand || 'N/A'}\n- Model: ${product.model_number || 'N/A'}\n- Part Number: ${product.part_number || 'N/A'}\n\nDelivery Details:\n- Destination Port: ${inquiryMeta.destination.trim()}\n- ETA: ${inquiryMeta.eta.trim()}\n- ETD: ${inquiryMeta.etd ? inquiryMeta.etd.trim() : 'N/A'}\n- Vessel Name: ${inquiryMeta.vesselName ? inquiryMeta.vesselName.trim() : 'N/A'}\n- Minimum Quantity Required: ${filters.minQty}\n\nPlease let me know if you can fulfill this request and provide a price quote.\n\nBest regards,\nMarineStockHub Procurement Desk`;
     
     setShowCc(false);
     setShowBcc(false);
@@ -1621,7 +1770,7 @@ export default function BuyerDashboard() {
                   type="button"
                   className="btn btn-secondary"
                   onClick={clearBulkSelection}
-                  disabled={sendingBulk}
+                  disabled={loadingBulkPreview || sendingBulk}
                   style={{ padding: '0.55rem 1rem', fontSize: '0.85rem' }}
                 >
                   Clear All
@@ -1630,7 +1779,7 @@ export default function BuyerDashboard() {
                   type="button"
                   className="btn btn-primary"
                   onClick={handleSendBulkEnquiry}
-                  disabled={sendingBulk}
+                  disabled={loadingBulkPreview || sendingBulk}
                   style={{
                     padding: '0.65rem 1.4rem',
                     fontSize: '0.92rem',
@@ -1639,7 +1788,7 @@ export default function BuyerDashboard() {
                     boxShadow: '0 6px 16px rgba(37, 99, 235, 0.25)',
                   }}
                 >
-                  {sendingBulk ? 'Sending Bulk Enquiry…' : `Send Bulk Enquiry (${selectedBulkProducts.length})`}
+                  {loadingBulkPreview ? 'Preparing Mail Preview…' : `Send Bulk Enquiry (${selectedBulkProducts.length})`}
                 </button>
               </div>
             </div>
@@ -2691,6 +2840,474 @@ export default function BuyerDashboard() {
         </div>
       )}
 
+      {/* ═══ BULK ENQUIRY COMPLETE EMAIL PREVIEW MODAL (READ BEFORE SENDING) ═══ */}
+      {bulkPreviewModal && (
+        <div
+          style={{ position:'fixed', inset:0, zIndex:1050, background:'rgba(0,0,0,0.55)', backdropFilter:'blur(4px)', display:'flex', alignItems:'center', justifyContent:'center', padding:'1rem' }}
+          onClick={() => !sendingBulk && setBulkPreviewModal(null)}
+        >
+          <div
+            className="glass-card"
+            style={{ width: 960, maxWidth: '96vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg-card)' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ padding: '1.15rem 1.5rem', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', flexShrink: 0 }}>
+              <div>
+                <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '1.2rem', margin: 0, color: 'var(--text-primary)' }}>
+                  Review Bulk Enquiry Mail Before Sending
+                </h3>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                  {bulkPreviewModal.totalProducts} product{bulkPreviewModal.totalProducts !== 1 ? 's' : ''} grouped into {bulkPreviewModal.totalVendors} formal vendor email{bulkPreviewModal.totalVendors !== 1 ? 's' : ''}. Please read the complete mail below before sending.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <div style={{ display: 'inline-flex', borderRadius: '8px', border: '1px solid var(--border-color)', overflow: 'hidden', background: 'var(--bg-surface)' }}>
+                  <button
+                    type="button"
+                    onClick={() => setBulkPreviewViewMode('formal')}
+                    style={{
+                      border: 'none',
+                      padding: '0.35rem 0.75rem',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      background: bulkPreviewViewMode === 'formal' ? '#0f2942' : 'transparent',
+                      color: bulkPreviewViewMode === 'formal' ? '#fff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Formal Mail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBulkPreviewViewMode('text')}
+                    style={{
+                      border: 'none',
+                      padding: '0.35rem 0.75rem',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      background: bulkPreviewViewMode === 'text' ? '#0f2942' : 'transparent',
+                      color: bulkPreviewViewMode === 'text' ? '#fff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Plain Text
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !sendingBulk && setBulkPreviewModal(null)}
+                  disabled={sendingBulk}
+                  style={{ background: 'none', border: 'none', fontSize: '1.3rem', cursor: sendingBulk ? 'not-allowed' : 'pointer', color: 'var(--text-muted)' }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '1.25rem 1.5rem', background: '#f1f5f9' }}>
+              {(bulkPreviewModal.vendorDrafts || []).map((draft, idx) => (
+                <div
+                  key={draft.provider_id}
+                  style={{
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    overflow: 'hidden',
+                    marginBottom: idx < (bulkPreviewModal.vendorDrafts || []).length - 1 ? '1.35rem' : 0,
+                    boxShadow: '0 4px 14px rgba(15, 23, 42, 0.06)',
+                  }}
+                >
+                  {/* Email Envelope Header */}
+                  <div style={{ padding: '0.75rem 1.15rem', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', background: '#f8fafc' }}>
+                    <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f2942' }}>
+                      Email {idx + 1} of {bulkPreviewModal.vendorDrafts.length} · {draft.company_name}
+                    </span>
+                    <span style={{ padding: '0.2rem 0.65rem', borderRadius: '4px', fontSize: '0.76rem', fontWeight: 700, background: '#e0f2fe', color: '#0369a1', fontFamily: 'monospace' }}>
+                      Unique Ref #{draft.mailRef}
+                    </span>
+                  </div>
+
+                  <div style={{ padding: '0.75rem 1.15rem', borderBottom: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: '0.84rem', background: '#ffffff' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <span style={{ color: '#64748b', fontWeight: 600, width: 68, flexShrink: 0 }}>To:</span>
+                      <span style={{ color: '#0f172a' }}>{draft.company_name}{draft.provider_email ? ` <${draft.provider_email}>` : ''}</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <label htmlFor={`bulk-subject-${draft.provider_id}`} style={{ color: '#64748b', fontWeight: 600, width: 68, flexShrink: 0 }}>Subject:</label>
+                      <input
+                        id={`bulk-subject-${draft.provider_id}`}
+                        type="text"
+                        className="form-input"
+                        value={draft.subject || ''}
+                        onChange={e => updateBulkDraft(draft.provider_id, { subject: e.target.value })}
+                        disabled={sendingBulk}
+                        style={{ flex: 1, padding: '0.4rem 0.65rem', fontSize: '0.85rem', fontWeight: 600, color: '#0f172a' }}
+                      />
+                    </div>
+                  </div>
+
+                  {bulkPreviewViewMode === 'text' ? (
+                    <div style={{ padding: '1rem 1.15rem', background: '#ffffff' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', flexWrap: 'wrap', gap: '0.4rem' }}>
+                        <span style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>
+                          Full Plain-Text Mail (Editable)
+                        </span>
+                        {draft.editedFullText && (
+                          <button
+                            type="button"
+                            onClick={() => updateBulkDraft(draft.provider_id, { editedFullText: false, customText: undefined })}
+                            style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '0.76rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                          >
+                            Reset to Formal Layout
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        rows={16}
+                        className="form-input"
+                        value={buildLivePlainText(draft, bulkPreviewModal.issuedDate)}
+                        onChange={e => updateBulkDraft(draft.provider_id, { editedFullText: true, customText: e.target.value })}
+                        disabled={sendingBulk}
+                        style={{
+                          width: '100%',
+                          padding: '0.85rem',
+                          fontFamily: "'Courier New', Consolas, monospace",
+                          fontSize: '0.82rem',
+                          lineHeight: 1.6,
+                          color: '#0f172a',
+                          background: '#ffffff',
+                          resize: 'vertical',
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div style={{ background: '#ffffff' }}>
+                      {/* Corporate Marine Letterhead */}
+                      <div style={{ background: '#0f2942', padding: '1.1rem 1.35rem', borderBottom: '3px solid #0284c7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                        <div>
+                          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#ffffff', letterSpacing: '0.5px' }}>MARINESTOCKHUB</div>
+                          <div style={{ fontSize: '0.68rem', color: '#bae6fd', textTransform: 'uppercase', letterSpacing: '1.3px', marginTop: 2 }}>
+                            Request for Quotation · Maritime Spare Parts Marketplace
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right' }}>
+                          <span style={{ display: 'inline-block', background: '#ffffff', color: '#0f2942', padding: '0.2rem 0.6rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700, fontFamily: 'monospace' }}>
+                            Ref #{draft.mailRef}
+                          </span>
+                          <div style={{ fontSize: '0.74rem', color: '#e2e8f0', marginTop: 4 }}>
+                            Date: {bulkPreviewModal.issuedDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {draft.editedFullText && (
+                        <div style={{ padding: '0.6rem 1.35rem', background: '#fffbeb', borderBottom: '1px solid #fde68a', fontSize: '0.8rem', color: '#92400e', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                          <span>Custom full-text edits are currently active for this email (switch to Plain Text to view/edit, or reset).</span>
+                          <button
+                            type="button"
+                            onClick={() => updateBulkDraft(draft.provider_id, { editedFullText: false, customText: undefined })}
+                            style={{ background: 'none', border: 'none', color: '#0284c7', fontWeight: 700, cursor: 'pointer', padding: 0, fontSize: '0.8rem' }}
+                          >
+                            Use Formal Layout
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Formal Letter Body */}
+                      <div style={{ padding: '1.35rem', color: '#1e293b', fontSize: '0.88rem', lineHeight: 1.65 }}>
+                        <div style={{ color: '#64748b', fontSize: '0.8rem', fontWeight: 600 }}>To,</div>
+                        <div style={{ color: '#0f172a', fontWeight: 700, fontSize: '0.95rem', marginBottom: '0.85rem' }}>{draft.company_name}</div>
+
+                        <div style={{ padding: '0.55rem 0.85rem', background: '#f8fafc', borderLeft: '3px solid #0284c7', marginBottom: '1rem', fontSize: '0.84rem', color: '#0f172a' }}>
+                          <strong>Subject:</strong> {draft.subject}
+                        </div>
+
+                        <div style={{ marginBottom: '0.65rem' }}>
+                          <input
+                            type="text"
+                            className="form-input"
+                            value={draft.customGreeting ?? `Dear ${draft.company_name} Team,`}
+                            onChange={e => updateBulkDraft(draft.provider_id, { customGreeting: e.target.value })}
+                            disabled={sendingBulk}
+                            aria-label="Mail Greeting"
+                            style={{ width: '100%', padding: '0.4rem 0.65rem', fontSize: '0.86rem', fontWeight: 600, color: '#0f172a' }}
+                          />
+                        </div>
+                        <p style={{ margin: '0 0 0.65rem 0', color: '#334155' }}>
+                          Greetings from MarineStockHub.
+                        </p>
+
+                        <div style={{ marginBottom: '1rem' }}>
+                          <label style={{ display: 'block', fontSize: '0.73rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
+                            Opening Request (Editable)
+                          </label>
+                          <textarea
+                            rows={2}
+                            className="form-input"
+                            value={draft.customIntro ?? ''}
+                            onChange={e => updateBulkDraft(draft.provider_id, { customIntro: e.target.value })}
+                            disabled={sendingBulk}
+                            style={{ width: '100%', padding: '0.55rem 0.7rem', fontSize: '0.86rem', color: '#0f172a', lineHeight: 1.55, resize: 'vertical' }}
+                          />
+                        </div>
+
+                        <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#0f2942', textTransform: 'uppercase', letterSpacing: '0.7px', marginBottom: '0.4rem' }}>
+                          1. Itemized Requirement (Editable)
+                        </div>
+                        <div style={{ overflowX: 'auto', marginBottom: '1.1rem' }}>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                            <thead>
+                              <tr style={{ background: '#f1f5f9' }}>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'center', color: '#0f2942', width: 34 }}>#</th>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'left', color: '#0f2942', minWidth: 110 }}>Part / Product</th>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'left', color: '#0f2942', minWidth: 85 }}>Equipment</th>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'left', color: '#0f2942', minWidth: 80 }}>Brand</th>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'left', color: '#0f2942', minWidth: 80 }}>Model</th>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'left', color: '#0f2942', minWidth: 85 }}>Part No.</th>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'left', color: '#0f2942', minWidth: 75 }}>Condition</th>
+                                <th style={{ padding: '0.45rem 0.5rem', border: '1px solid #cbd5e1', textAlign: 'center', color: '#0f2942', minWidth: 85, width: 85 }}>Stock</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(draft.products || []).map((p, pIdx) => (
+                                <tr key={`${p.id ?? 'row'}-${pIdx}`}>
+                                  <td style={{ padding: '0.35rem 0.4rem', border: '1px solid #cbd5e1', textAlign: 'center', color: '#475569' }}>{pIdx + 1}</td>
+                                  <td style={{ padding: '0.3rem', border: '1px solid #cbd5e1' }}>
+                                    <input
+                                      type="text"
+                                      className="form-input"
+                                      value={p.product_name ?? ''}
+                                      onChange={e => updateBulkDraftProduct(draft.provider_id, p.id, pIdx, 'product_name', e.target.value)}
+                                      disabled={sendingBulk}
+                                      style={{ width: '100%', padding: '0.28rem 0.4rem', fontSize: '0.78rem', fontWeight: 600 }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: '0.3rem', border: '1px solid #cbd5e1' }}>
+                                    <input
+                                      type="text"
+                                      className="form-input"
+                                      value={p.category ?? ''}
+                                      onChange={e => updateBulkDraftProduct(draft.provider_id, p.id, pIdx, 'category', e.target.value)}
+                                      disabled={sendingBulk}
+                                      style={{ width: '100%', padding: '0.28rem 0.4rem', fontSize: '0.78rem' }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: '0.3rem', border: '1px solid #cbd5e1' }}>
+                                    <input
+                                      type="text"
+                                      className="form-input"
+                                      value={p.brand ?? ''}
+                                      onChange={e => updateBulkDraftProduct(draft.provider_id, p.id, pIdx, 'brand', e.target.value)}
+                                      disabled={sendingBulk}
+                                      style={{ width: '100%', padding: '0.28rem 0.4rem', fontSize: '0.78rem' }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: '0.3rem', border: '1px solid #cbd5e1' }}>
+                                    <input
+                                      type="text"
+                                      className="form-input"
+                                      value={p.model_number ?? ''}
+                                      onChange={e => updateBulkDraftProduct(draft.provider_id, p.id, pIdx, 'model_number', e.target.value)}
+                                      disabled={sendingBulk}
+                                      style={{ width: '100%', padding: '0.28rem 0.4rem', fontSize: '0.78rem' }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: '0.3rem', border: '1px solid #cbd5e1' }}>
+                                    <input
+                                      type="text"
+                                      className="form-input"
+                                      value={p.part_number ?? ''}
+                                      onChange={e => updateBulkDraftProduct(draft.provider_id, p.id, pIdx, 'part_number', e.target.value)}
+                                      disabled={sendingBulk}
+                                      style={{ width: '100%', padding: '0.28rem 0.4rem', fontSize: '0.78rem', fontFamily: 'monospace' }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: '0.3rem', border: '1px solid #cbd5e1' }}>
+                                    <input
+                                      type="text"
+                                      className="form-input"
+                                      value={p.equipment_condition ?? ''}
+                                      onChange={e => updateBulkDraftProduct(draft.provider_id, p.id, pIdx, 'equipment_condition', e.target.value)}
+                                      disabled={sendingBulk}
+                                      style={{ width: '100%', padding: '0.28rem 0.4rem', fontSize: '0.78rem' }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: '0.3rem', border: '1px solid #cbd5e1', minWidth: 85 }}>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      aria-label={`Stock for ${p.product_name || `item ${pIdx + 1}`}`}
+                                      className="form-input"
+                                      value={p.quantity ?? ''}
+                                      onChange={e => updateBulkDraftProduct(draft.provider_id, p.id, pIdx, 'quantity', e.target.value)}
+                                      disabled={sendingBulk}
+                                      style={{ width: '100%', minWidth: 68, padding: '0.28rem 0.4rem', fontSize: '0.8rem', textAlign: 'center', fontWeight: 700, color: '#0f172a', background: '#ffffff' }}
+                                    />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#0f2942', textTransform: 'uppercase', letterSpacing: '0.7px', marginBottom: '0.4rem' }}>
+                          2. Delivery &amp; Vessel Details (Editable)
+                        </div>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', marginBottom: '1rem' }}>
+                          <tbody>
+                            <tr>
+                              <td style={{ padding: '0.4rem 0.7rem', border: '1px solid #cbd5e1', background: '#f8fafc', fontWeight: 600, color: '#475569', width: 190 }}>Vessel Name</td>
+                              <td style={{ padding: '0.3rem 0.5rem', border: '1px solid #cbd5e1' }}>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  placeholder="Optional vessel name"
+                                  value={draft.deliveryDetails?.vessel_name ?? ''}
+                                  onChange={e => updateBulkDraftDelivery(draft.provider_id, 'vessel_name', e.target.value)}
+                                  disabled={sendingBulk}
+                                  style={{ width: '100%', padding: '0.3rem 0.5rem', fontSize: '0.82rem' }}
+                                />
+                              </td>
+                            </tr>
+                            <tr>
+                              <td style={{ padding: '0.4rem 0.7rem', border: '1px solid #cbd5e1', background: '#f8fafc', fontWeight: 600, color: '#475569' }}>Destination Port</td>
+                              <td style={{ padding: '0.3rem 0.5rem', border: '1px solid #cbd5e1' }}>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  value={draft.deliveryDetails?.destination_location ?? ''}
+                                  onChange={e => updateBulkDraftDelivery(draft.provider_id, 'destination_location', e.target.value)}
+                                  disabled={sendingBulk}
+                                  style={{ width: '100%', padding: '0.3rem 0.5rem', fontSize: '0.82rem', fontWeight: 600 }}
+                                />
+                              </td>
+                            </tr>
+                            <tr>
+                              <td style={{ padding: '0.4rem 0.7rem', border: '1px solid #cbd5e1', background: '#f8fafc', fontWeight: 600, color: '#475569' }}>Expected Arrival (ETA)</td>
+                              <td style={{ padding: '0.3rem 0.5rem', border: '1px solid #cbd5e1' }}>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  value={draft.deliveryDetails?.eta ?? ''}
+                                  onChange={e => updateBulkDraftDelivery(draft.provider_id, 'eta', e.target.value)}
+                                  disabled={sendingBulk}
+                                  style={{ width: '100%', padding: '0.3rem 0.5rem', fontSize: '0.82rem' }}
+                                />
+                              </td>
+                            </tr>
+                            <tr>
+                              <td style={{ padding: '0.4rem 0.7rem', border: '1px solid #cbd5e1', background: '#f8fafc', fontWeight: 600, color: '#475569' }}>Expected Departure (ETD)</td>
+                              <td style={{ padding: '0.3rem 0.5rem', border: '1px solid #cbd5e1' }}>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  placeholder="Optional ETD"
+                                  value={draft.deliveryDetails?.etd ?? ''}
+                                  onChange={e => updateBulkDraftDelivery(draft.provider_id, 'etd', e.target.value)}
+                                  disabled={sendingBulk}
+                                  style={{ width: '100%', padding: '0.3rem 0.5rem', fontSize: '0.82rem' }}
+                                />
+                              </td>
+                            </tr>
+                            <tr>
+                              <td style={{ padding: '0.4rem 0.7rem', border: '1px solid #cbd5e1', background: '#f8fafc', fontWeight: 600, color: '#475569' }}>Minimum Qty Required</td>
+                              <td style={{ padding: '0.3rem 0.5rem', border: '1px solid #cbd5e1' }}>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  value={draft.deliveryDetails?.quantity ?? '1'}
+                                  onChange={e => updateBulkDraftDelivery(draft.provider_id, 'quantity', e.target.value)}
+                                  disabled={sendingBulk}
+                                  style={{ width: '100%', padding: '0.3rem 0.5rem', fontSize: '0.82rem' }}
+                                />
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+
+                        <div style={{ marginBottom: '0.95rem' }}>
+                          <label style={{ display: 'block', fontSize: '0.73rem', fontWeight: 700, color: '#0f2942', textTransform: 'uppercase', letterSpacing: '0.7px', marginBottom: '0.35rem' }}>
+                            3. Additional Remarks / Extra Requirements (Optional)
+                          </label>
+                          <textarea
+                            rows={2}
+                            className="form-input"
+                            placeholder="Add any extra instructions, required certifications, packing notes, or comments..."
+                            value={draft.additionalNotes || ''}
+                            onChange={e => updateBulkDraft(draft.provider_id, { additionalNotes: e.target.value })}
+                            disabled={sendingBulk}
+                            style={{ width: '100%', padding: '0.55rem 0.7rem', fontSize: '0.85rem', color: '#0f172a', lineHeight: 1.5, resize: 'vertical' }}
+                          />
+                        </div>
+
+                        <div style={{ marginBottom: '0.95rem' }}>
+                          <label style={{ display: 'block', fontSize: '0.73rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
+                            Closing Instructions (Editable)
+                          </label>
+                          <textarea
+                            rows={2}
+                            className="form-input"
+                            value={draft.customClosing ?? ''}
+                            onChange={e => updateBulkDraft(draft.provider_id, { customClosing: e.target.value })}
+                            disabled={sendingBulk}
+                            style={{ width: '100%', padding: '0.55rem 0.7rem', fontSize: '0.85rem', color: '#0f172a', lineHeight: 1.55, resize: 'vertical' }}
+                          />
+                        </div>
+
+                        <p style={{ margin: '0 0 0.45rem 0', color: '#334155' }}>Thank you and best regards,</p>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.73rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
+                            Signature (Editable)
+                          </label>
+                          <textarea
+                            rows={2}
+                            className="form-input"
+                            value={draft.customSignature ?? 'MarineStockHub Procurement Desk\nMarineStockHub Maritime Marketplace'}
+                            onChange={e => updateBulkDraft(draft.provider_id, { customSignature: e.target.value })}
+                            disabled={sendingBulk}
+                            style={{ width: '100%', padding: '0.5rem 0.7rem', fontSize: '0.84rem', fontWeight: 600, color: '#0f172a', lineHeight: 1.5, resize: 'vertical' }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', flexShrink: 0 }}>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                No emails have been sent yet. Click Confirm &amp; Send when ready.
+              </span>
+              <div style={{ display: 'flex', gap: '0.6rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setBulkPreviewModal(null)}
+                  disabled={sendingBulk}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleConfirmSendBulkEnquiry}
+                  disabled={sendingBulk}
+                  style={{
+                    background: 'linear-gradient(135deg, #2563eb, #0284c7)',
+                    fontWeight: 700,
+                  }}
+                >
+                  {sendingBulk
+                    ? 'Sending Bulk Mail…'
+                    : `Confirm & Send Bulk Mail (${(bulkPreviewModal.vendorDrafts || []).length})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ═══ BULK ENQUIRY VENDOR GROUPING RESULT MODAL ═══ */}
       {bulkResultModal && (
         <div
@@ -2745,6 +3362,12 @@ export default function BuyerDashboard() {
                       {v.emailStatus === 'sent' ? 'Email Sent' : 'Registered — Send via Mail App'}
                     </span>
                   </div>
+
+                  {v.subject && (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.45rem' }}>
+                      <strong>Subject:</strong> {v.subject}
+                    </div>
+                  )}
 
                   <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
                     {(v.products || []).map(p => (
