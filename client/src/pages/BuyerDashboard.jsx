@@ -1181,12 +1181,8 @@ export default function BuyerDashboard() {
       promptSignIn(selectedBulkProducts);
       return;
     }
-    if (isReseller) {
-      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
-      return;
-    }
-    if (selectedBulkProducts.length === 0) {
-      toast.error('Please select at least one product first.');
+    if (selectedBulkProducts.length < 2) {
+      toast.error('Please select at least 2 products for a bulk enquiry. For one product, use its own enquiry button.');
       return;
     }
     if (!inquiryMeta.destination.trim()) {
@@ -1218,6 +1214,10 @@ export default function BuyerDashboard() {
         product_ids: selectedBulkProducts.map(p => p.id),
       });
     } catch (err) {
+      if (err.response?.status === 402) {
+        walletRef.current?.open(err.response.data.error);
+        return;
+      }
       toast.error(err.response?.data?.error || 'Failed to prepare bulk enquiry preview.');
     } finally {
       setLoadingBulkPreview(false);
@@ -1358,17 +1358,20 @@ export default function BuyerDashboard() {
         vendor_drafts: vendorDraftsPayload,
       }, { headers: { Authorization: `Bearer ${token}` } });
 
-      if (res.data?.emailsFailed > 0) {
-        toast.success(res.data.message, { duration: 6000 });
-      } else {
-        toast.success(res.data?.message || 'Bulk enquiry sent successfully!', { duration: 6000 });
-      }
+      const chargedText = res.data?.charged ? ` ₹${res.data.charged} deducted from your wallet (balance ₹${res.data.walletBalance}).` : '';
+      toast.success(`${res.data?.message || 'Bulk enquiry sent successfully!'}${chargedText}`, { duration: 6000 });
       setBulkPreviewModal(null);
       setBulkResultModal(res.data);
       setSelectedBulkProducts([]);
     } catch (err) {
+      // The wallet opens above the preview, so the edited mails are kept while recharging
+      if (err.response?.status === 402) {
+        walletRef.current?.open(err.response.data.error);
+        return;
+      }
       toast.error(err.response?.data?.error || 'Failed to send bulk enquiry.');
     } finally {
+      if (isReseller) walletRef.current?.refresh();
       setSendingBulk(false);
     }
   };
@@ -1376,10 +1379,6 @@ export default function BuyerDashboard() {
   const clearAll = () => { setFilters({ equipment:[], manufacturer:[], modelNumber:'', partNumber:'', stockLocation:[], minQty:1, serviceType:'', partCategory:'', condition:'' }); };
 
   const handleSendInquiry = async () => {
-    if (isReseller) {
-      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
-      return;
-    }
     if (!selectedProduct) return;
     if (!inquiryMeta.destination.trim()) { toast.error('Please enter Destination Port in the inquiry details section.'); return; }
     if (!inquiryMeta.eta.trim()) { toast.error('Please select ETA in the inquiry details section (compulsory).'); return; }
@@ -1424,10 +1423,6 @@ export default function BuyerDashboard() {
   const openComposeModal = (product) => {
     if (isGuest) {
       promptSignIn([product, ...selectedBulkProducts.filter(p => p.id !== product.id)]);
-      return;
-    }
-    if (isReseller) {
-      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
       return;
     }
     if (!inquiryMeta.destination.trim()) {
@@ -2811,6 +2806,9 @@ export default function BuyerDashboard() {
                 >
                   {sendingIds.has(selectedProduct.id) ? 'Sending…' : 'Send'}
                 </button>
+                {isReseller && walletInfo?.settings && (
+                  <span style={{ fontSize: '12px', color: '#5f6368' }}>₹{walletInfo.settings.enquiry_price} will be deducted from your wallet.</span>
+                )}
 
                 {/* Toolbar icons matching Gmail */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#444746' }}>
@@ -2998,21 +2996,15 @@ export default function BuyerDashboard() {
                     </div>
                   ) : (
                     <div style={{ background: '#ffffff' }}>
-                      {/* Corporate Marine Letterhead */}
-                      <div style={{ background: '#0f2942', padding: '1.1rem 1.35rem', borderBottom: '3px solid #0284c7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-                        <div>
-                          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#ffffff', letterSpacing: '0.5px' }}>MARINESTOCKHUB</div>
-                          <div style={{ fontSize: '0.68rem', color: '#bae6fd', textTransform: 'uppercase', letterSpacing: '1.3px', marginTop: 2 }}>
-                            Request for Quotation · Maritime Spare Parts Marketplace
-                          </div>
-                        </div>
-                        <div style={{ textAlign: 'right' }}>
-                          <span style={{ display: 'inline-block', background: '#ffffff', color: '#0f2942', padding: '0.2rem 0.6rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700, fontFamily: 'monospace' }}>
-                            Ref #{draft.mailRef}
-                          </span>
-                          <div style={{ fontSize: '0.74rem', color: '#e2e8f0', marginTop: 4 }}>
-                            Date: {bulkPreviewModal.issuedDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}
-                          </div>
+                      {/* Same letterhead as the mail (server/utils/emailLayout.js) */}
+                      <div style={{ padding: '1rem 1.35rem 0.8rem', borderBottom: '4px solid #f97316' }}>
+                        <img src="/transparent_logo.png" alt="MarineStockHub" style={{ display: 'block', width: 170, height: 'auto' }} />
+                      </div>
+                      <div style={{ background: '#062856', padding: '0.75rem 1.35rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                        <div style={{ fontSize: '1rem', fontWeight: 700, color: '#ffffff' }}>Request for Quotation</div>
+                        <div style={{ textAlign: 'right', fontSize: '0.78rem', color: '#dbeafe', lineHeight: 1.5 }}>
+                          <div>Ref #{draft.mailRef}</div>
+                          <div>{bulkPreviewModal.issuedDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}</div>
                         </div>
                       </div>
 
@@ -3294,6 +3286,7 @@ export default function BuyerDashboard() {
             <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', flexShrink: 0 }}>
               <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                 No emails have been sent yet. Click Confirm &amp; Send when ready.
+                {bulkPreviewModal.enquiryPrice != null && <strong> ₹{bulkPreviewModal.enquiryPrice} will be deducted from your wallet for this bulk enquiry.</strong>}
               </span>
               <div style={{ display: 'flex', gap: '0.6rem' }}>
                 <button

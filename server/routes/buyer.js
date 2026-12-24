@@ -4,7 +4,7 @@ import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { sendBuyerMessageToSeller, sendBulkInquiryEmail, buildBulkInquiryDraft, buildBulkInquiryEmailHTML, sendStockRequestAlert } from '../utils/email.js';
 import { maskEmail, maskSellerEmails } from '../utils/maskEmail.js';
-import { debitWallet, creditWallet, getWalletSettings } from '../utils/wallet.js';
+import { debitWallet, creditWallet, getWallet, getWalletSettings } from '../utils/wallet.js';
 
 const router = Router();
 
@@ -181,19 +181,40 @@ function readBuyerMail({ subject, body, cc, bcc }) {
   return mail;
 }
 
+// 402 body for a reseller whose wallet can't pay for an enquiry
+const walletErrorBody = (reason, wallet, { enquiry_price, min_initial_recharge }) => ({
+  error: reason === 'not_activated'
+    ? `Recharge your wallet with at least ₹${min_initial_recharge} to start sending enquiries.`
+    : `Insufficient wallet balance. Each enquiry costs ₹${enquiry_price}; your balance is ₹${wallet.balance}. Please recharge.`,
+  walletError: reason,
+  wallet,
+  enquiryPrice: enquiry_price,
+});
+
+// Resellers pay a fixed price per Send Enquiry click, taken from their prepaid wallet; buyers pay nothing.
+// Returns { charge } (null for buyers) or { error } with the 402 body.
+async function chargeEnquiry(user, id, note) {
+  if (user.role !== 'reseller') return { charge: null };
+  const settings = await getWalletSettings();
+  const amount = settings.enquiry_price;
+  const result = await debitWallet({ userId: user.id, amount, source: 'enquiry', reference: `enquiry:${id}`, note });
+  if (!result.ok) return { error: walletErrorBody(result.reason, result.wallet, settings) };
+  return { charge: { id, amount, balance: result.tx.balance_after } };
+}
+
+// The enquiry was not sent: give the reseller their money back
+async function refundEnquiry(user, charge) {
+  if (!charge) return;
+  await creditWallet({ userId: user.id, amount: charge.amount, source: 'refund', reference: `refund:${charge.id}`, note: 'Refund — enquiry could not be sent' })
+    .catch(e => console.error('Wallet refund failed:', e));
+}
+
 // ─── POST /inquiries — Register an inquiry and mail it to the seller ──────────
 // Accepts an array of product selections and inserts inquiry records into the DB. With
 // `message` ({ subject, body, includeSecondary }) the server also mails it to the sellers of
 // those products, because buyers only ever see a masked seller address.
 router.post('/inquiries', authenticateToken, async (req, res) => {
   try {
-    if (req.user.role === 'reseller') {
-      return res.status(403).json({
-        error: 'Manual enquiries to individual seller accounts are restricted for reseller accounts.',
-        resellerRestricted: true,
-      });
-    }
-
     const { selections, destination_location, delivery_requirements, cc, bcc } = req.body;
     // selections is an array of objects { provider_id, product_id }
     
@@ -243,26 +264,8 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
     // Generate a single broadcast ID for this batch of inquiries
     const broadcast_id = crypto.randomUUID();
 
-    // Resellers pay a fixed price per Send Enquiry click, taken from their prepaid wallet
-    let charge = null;
-    if (req.user.role === 'reseller') {
-      const { enquiry_price, min_initial_recharge } = await getWalletSettings();
-      const result = await debitWallet({
-        userId: req.user.id, amount: enquiry_price, source: 'enquiry',
-        reference: `enquiry:${broadcast_id}`, note: `Enquiry for ${selections.length} product${selections.length === 1 ? '' : 's'}`,
-      });
-      if (!result.ok) {
-        return res.status(402).json({
-          error: result.reason === 'not_activated'
-            ? `Recharge your wallet with at least ₹${min_initial_recharge} to start sending enquiries.`
-            : `Insufficient wallet balance. Each enquiry costs ₹${enquiry_price}; your balance is ₹${result.wallet.balance}. Please recharge.`,
-          walletError: result.reason,
-          wallet: result.wallet,
-          enquiryPrice: enquiry_price,
-        });
-      }
-      charge = { amount: enquiry_price, balance: result.tx.balance_after };
-    }
+    const { charge, error: walletError } = await chargeEnquiry(req.user, broadcast_id, `Enquiry for ${selections.length} product${selections.length === 1 ? '' : 's'}`);
+    if (walletError) return res.status(402).json(walletError);
 
     try {
       for (const sel of selections) {
@@ -273,11 +276,7 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
         `;
       }
     } catch (insertError) {
-      // Enquiry was not registered — give the reseller their money back
-      if (charge) {
-        await creditWallet({ userId: req.user.id, amount: charge.amount, source: 'refund', reference: `refund:${broadcast_id}`, note: 'Refund — enquiry could not be sent' })
-          .catch(e => console.error('Wallet refund failed:', e));
-      }
+      await refundEnquiry(req.user, charge);
       throw insertError;
     }
 
@@ -314,12 +313,6 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
 // ─── POST /inquiries/message — Mail the seller of an item listed in My Recents ───
 router.post('/inquiries/message', authenticateToken, async (req, res) => {
   try {
-    if (req.user.role === 'reseller') {
-      return res.status(403).json({
-        error: 'Manual enquiries to individual seller accounts are restricted for reseller accounts.',
-        resellerRestricted: true,
-      });
-    }
     const { item_type } = req.body;
     const itemId = Number(req.body.item_id);
     if (!Number.isInteger(itemId) || itemId <= 0 || !['inquiry', 'search'].includes(item_type)) {
@@ -342,15 +335,22 @@ router.post('/inquiries/message', authenticateToken, async (req, res) => {
     if (!seller) return res.status(404).json({ error: 'This item is no longer in your recents.' });
     if (seller.frozen_at) return res.status(409).json({ error: 'This seller is currently unavailable.' });
 
+    // Following up on a sent inquiry is free; mailing about a searched product is a new enquiry
+    const { charge, error: walletError } = item_type === 'search'
+      ? await chargeEnquiry(req.user, crypto.randomUUID(), 'Enquiry for 1 product')
+      : { charge: null };
+    if (walletError) return res.status(402).json(walletError);
+
     try {
       await sendBuyerMessageToSeller({
         ...mail, to: [seller.email, seller.secondary_email].filter(Boolean), buyerEmail: seller.buyer_email,
       });
     } catch (mailErr) {
       console.error('Seller message failed:', mailErr.message);
+      await refundEnquiry(req.user, charge);
       return res.status(502).json({ error: 'The email could not be sent. Please try again later.' });
     }
-    res.json({ message: 'Email sent.' });
+    res.json({ message: 'Email sent.', ...(charge && { charged: charge.amount, walletBalance: charge.balance }) });
   } catch (error) {
     console.error('Error sending seller message:', error);
     res.status(500).json({ error: 'Internal server error while sending the email.' });
@@ -407,16 +407,6 @@ async function claimMailRef(candidateRef) {
 
 // Shared validation, product lookup, frozen-vendor guard, and vendor grouping for bulk enquiry preview & send
 async function prepareBulkEnquiryContext(req) {
-  if (req.user.role === 'reseller') {
-    return {
-      status: 403,
-      body: {
-        error: 'Manual enquiries to individual seller accounts are restricted for reseller accounts.',
-        resellerRestricted: true,
-      },
-    };
-  }
-
   const { product_ids, selections, destination_location, delivery_requirements } = req.body;
   const rawIds = Array.isArray(product_ids)
     ? product_ids
@@ -425,8 +415,8 @@ async function prepareBulkEnquiryContext(req) {
       : [];
   const uniqueProductIds = [...new Set(rawIds.map(Number).filter(id => Number.isInteger(id) && id > 0))];
 
-  if (uniqueProductIds.length === 0) {
-    return { status: 400, body: { error: 'Please select at least one product for bulk enquiry.' } };
+  if (uniqueProductIds.length < 2) {
+    return { status: 400, body: { error: 'Please select at least 2 products for a bulk enquiry.' } };
   }
 
   const eta = delivery_requirements?.eta || req.body.eta;
@@ -521,6 +511,15 @@ router.post('/bulk-inquiries/preview', authenticateToken, async (req, res) => {
     const ctx = await prepareBulkEnquiryContext(req);
     if (ctx.status) return res.status(ctx.status).json(ctx.body);
 
+    // Nothing is charged for a preview, but don't let a reseller edit a mail they can't pay for
+    let enquiryPrice = null;
+    if (req.user.role === 'reseller') {
+      const [settings, wallet] = await Promise.all([getWalletSettings(), getWallet(req.user.id)]);
+      const reason = !wallet.activated ? 'not_activated' : wallet.balance < settings.enquiry_price ? 'insufficient_balance' : null;
+      if (reason) return res.status(402).json(walletErrorBody(reason, wallet, settings));
+      enquiryPrice = settings.enquiry_price;
+    }
+
     const { productRows, vendorGroups, cleanDestination, deliveryRequirements } = ctx;
     const vendorDrafts = [];
 
@@ -584,6 +583,7 @@ router.post('/bulk-inquiries/preview', authenticateToken, async (req, res) => {
       deliveryRequirements,
       issuedDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }),
       vendorDrafts,
+      ...(enquiryPrice !== null && { enquiryPrice }),
     });
   } catch (error) {
     console.error('Error previewing bulk inquiry:', error);
@@ -593,6 +593,7 @@ router.post('/bulk-inquiries/preview', authenticateToken, async (req, res) => {
 
 // ─── POST /bulk-inquiries — Group selected products by vendor & send 1 email per vendor ───
 router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
+  let charge = null;
   try {
     const ctx = await prepareBulkEnquiryContext(req);
     if (ctx.status) return res.status(ctx.status).json(ctx.body);
@@ -619,6 +620,11 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
         if (d) draftByProvider.set(String(pid), d);
       }
     }
+
+    // Charged once per bulk enquiry, however many items or sellers it covers
+    const paid = await chargeEnquiry(req.user, crypto.randomUUID(), `Bulk enquiry for ${productRows.length} products`);
+    if (paid.error) return res.status(402).json(paid.error);
+    charge = paid.charge;
 
     // Register inquiries in DB and send ONE consolidated email per vendor
     let emailsSent = 0;
@@ -768,9 +774,11 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
       emailsSent,
       emailsFailed,
       vendorSummaries,
+      ...(charge && { charged: charge.amount, walletBalance: charge.balance }),
     });
   } catch (error) {
     console.error('Error posting bulk inquiry:', error);
+    await refundEnquiry(req.user, charge);
     res.status(500).json({ error: 'Internal server error while processing bulk enquiry' });
   }
 });

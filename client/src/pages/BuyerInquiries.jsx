@@ -44,10 +44,6 @@ export default function BuyerInquiries() {
   const [sending, setSending] = useState(false);
 
   const openComposeModal = (item) => {
-    if (user?.role === 'reseller') {
-      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
-      return;
-    }
     setSelectedInquiry(item);
     const isSent = item.category === 'sent' || item.item_type === 'inquiry';
 
@@ -87,15 +83,11 @@ export default function BuyerInquiries() {
   };
 
   const handleSendEmail = async () => {
-    if (user?.role === 'reseller') {
-      toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
-      return;
-    }
     if (!selectedInquiry || sending) return;
     setSending(true);
     try {
       // Mailed by the server: the seller's address is masked here
-      await axios.post(`${API}/buyer/inquiries/message`, {
+      const res = await axios.post(`${API}/buyer/inquiries/message`, {
         item_type: selectedInquiry.item_type,
         item_id: selectedInquiry.id,
         subject: emailData.subject,
@@ -103,7 +95,7 @@ export default function BuyerInquiries() {
         cc: emailData.cc,
         bcc: emailData.bcc,
       }, { headers: { Authorization: `Bearer ${token}` } });
-      toast.success(`Email sent to ${selectedInquiry.company_name}.`);
+      toast.success(`Email sent to ${selectedInquiry.company_name}.${res.data?.charged ? ` ₹${res.data.charged} deducted from your wallet (balance ₹${res.data.walletBalance}).` : ''}`);
       setShowComposeModal(false);
     } catch (err) {
       toast.error(err.response?.data?.error || 'The email could not be sent. Please try again.');
@@ -492,6 +484,9 @@ export default function BuyerInquiries() {
                 >
                   {sending ? 'Sending…' : 'Send'}
                 </button>
+                {user?.role === 'reseller' && selectedInquiry.item_type === 'search' && (
+                  <span style={{ fontSize: '12px', color: '#5f6368' }}>The enquiry price will be deducted from your wallet.</span>
+                )}
 
                 {/* Toolbar icons matching Gmail */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#444746' }}>

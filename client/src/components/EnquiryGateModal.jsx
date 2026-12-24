@@ -43,12 +43,14 @@ export default function EnquiryGateModal({ products = [], request, saved, onClos
 
         <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6, margin: '0 0 1.25rem' }}>
           {saved && `We will keep your ${request ? 'request' : 'selection'} on this device, ready to send once you log in. `}
-          New buyer accounts are reviewed by our team, and we email you when yours is approved.
+          New accounts are reviewed by our team, and we email you when yours is approved.
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           <Link to="/login" className="btn btn-primary btn-block" autoFocus>Log in</Link>
           <Link to="/buyer/register" className="btn btn-secondary btn-block">Register as a buyer</Link>
+          <Link to="/reseller/register" className="btn btn-secondary btn-block">Register as a reseller</Link>
+          <Link to="/seller/register" className="btn btn-secondary btn-block">Register as a seller</Link>
           <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.4rem', fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-muted)' }}>
             Keep browsing
           </button>
