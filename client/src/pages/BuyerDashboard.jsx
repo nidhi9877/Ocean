@@ -37,42 +37,6 @@ const BUYER_COL_DEFS = {
 const BUYER_DEFAULT_COL_ORDER = Object.keys(BUYER_COL_DEFS);
 const BUYER_COL_STORAGE_KEY = 'buyerColumnOrder';
 
-const getEmailClientUrl = (clientType, to, subject, body, cc, bcc) => {
-  const encTo = encodeURIComponent(to);
-  const encSubject = encodeURIComponent(subject);
-  const encBody = encodeURIComponent(body);
-  const ccParam = cc ? encodeURIComponent(cc) : '';
-  const bccParam = bcc ? encodeURIComponent(bcc) : '';
-
-  switch (clientType) {
-    case 'gmail': {
-      let url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encTo}&su=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'yahoo': {
-      let url = `https://compose.mail.yahoo.com/?to=${encTo}&subj=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'outlook': {
-      let url = `https://outlook.live.com/mail/0/deeplink/compose?to=${encTo}&subject=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'mailto':
-    default: {
-      let url = `mailto:${to}?subject=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-  }
-};
-
 const cleanStr = (s) => (s || '').toLowerCase().replace(/[-_/\\.,:;()]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 const levenshtein = (a, b) => {
@@ -255,9 +219,9 @@ export default function BuyerDashboard() {
   const [emailData, setEmailData] = useState({ cc: '', bcc: '', subject: '', body: '' });
   // Inquiry-only fields (not for search)
   const [inquiryMeta, setInquiryMeta] = useState({ eta: '', etd: '', vesselName: '', destination: '' });
+  const [includeSecondary, setIncludeSecondary] = useState(true); // also mail the seller's secondary email
   const [showCc, setShowCc] = useState(false);
   const [showBcc, setShowBcc] = useState(false);
-  const [showSendDropdown, setShowSendDropdown] = useState(false);
   const [selectedBulkProducts, setSelectedBulkProducts] = useState([]);
   const [loadingBulkPreview, setLoadingBulkPreview] = useState(false);
   const [bulkPreviewModal, setBulkPreviewModal] = useState(null);
@@ -1371,6 +1335,7 @@ export default function BuyerDashboard() {
       vendorDraftsPayload[draft.provider_id] = {
         provider_id: draft.provider_id,
         mailRef: draft.mailRef,
+        includeSecondary: draft.includeSecondary !== false,
         subject: draft.subject,
         customGreeting: draft.customGreeting,
         customIntro: draft.customIntro,
@@ -1410,7 +1375,7 @@ export default function BuyerDashboard() {
 
   const clearAll = () => { setFilters({ equipment:[], manufacturer:[], modelNumber:'', partNumber:'', stockLocation:[], minQty:1, serviceType:'', partCategory:'', condition:'' }); };
 
-  const handleSendInquiry = async (clientType) => {
+  const handleSendInquiry = async () => {
     if (isReseller) {
       toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
       return;
@@ -1431,24 +1396,18 @@ export default function BuyerDashboard() {
         },
         cc: emailData.cc ? emailData.cc.trim() : null,
         bcc: emailData.bcc ? emailData.bcc.trim() : null,
+        // Mailed by the server: the seller's address is masked here
+        message: { subject: emailData.subject, body: emailData.body, includeSecondary },
       }, { headers: { Authorization: `Bearer ${token}` } });
       const charged = inquiryRes.data?.charged;
       if (isReseller) walletRef.current?.refresh();
 
-      // Enquiries go to the seller's primary and (if set) secondary email
-      const to = [selectedProduct.provider_email, selectedProduct.provider_secondary_email].filter(Boolean).join(',');
-      const cc = emailData.cc ? emailData.cc.trim() : '';
-      const bcc = emailData.bcc ? emailData.bcc.trim() : '';
-      
-      const emailUrl = getEmailClientUrl(clientType, to, emailData.subject, emailData.body, cc, bcc);
-      
-      if (clientType === 'mailto') {
-        window.location.href = emailUrl;
+      const chargedText = charged ? ` ₹${charged} deducted from your wallet (balance ₹${inquiryRes.data.walletBalance}).` : '';
+      if (inquiryRes.data?.emailSent) {
+        toast.success(`Inquiry sent to ${selectedProduct.company_name}!${chargedText}`, { duration: 6000 });
       } else {
-        window.open(emailUrl, '_blank', 'noreferrer');
+        toast.error(`Your inquiry was registered, but the email to ${selectedProduct.company_name} could not be sent. You can email them again from My recents.${chargedText}`, { duration: 10000 });
       }
-
-      toast.success(`Inquiry registered!${charged ? ` ₹${charged} deducted from your wallet (balance ₹${inquiryRes.data.walletBalance}).` : ''} Opening mail client to contact ${selectedProduct.company_name}...`, { duration: 6000 });
       setShowComposeModal(false);
     } catch (err) {
       if (err.response?.status === 402) {
@@ -1487,6 +1446,7 @@ export default function BuyerDashboard() {
     
     setShowCc(false);
     setShowBcc(false);
+    setIncludeSecondary(true);
     setEmailData({
       cc: '',
       bcc: '',
@@ -2683,7 +2643,7 @@ export default function BuyerDashboard() {
                     color: '#202124',
                     background: 'transparent'
                   }} 
-                  value={`${selectedProduct.company_name} <${selectedProduct.provider_email}>${selectedProduct.provider_secondary_email ? `, <${selectedProduct.provider_secondary_email}>` : ''}`} 
+                  value={`${selectedProduct.company_name} <${selectedProduct.provider_email}>${includeSecondary && selectedProduct.provider_secondary_email ? `, <${selectedProduct.provider_secondary_email}>` : ''}`} 
                   disabled 
                 />
                 <div style={{ display: 'flex', gap: '8px', fontSize: '13px', color: '#5f6368', userSelect: 'none' }}>
@@ -2709,6 +2669,13 @@ export default function BuyerDashboard() {
                   )}
                 </div>
               </div>
+
+              {selectedProduct.provider_secondary_email && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 16px', borderBottom: '1px solid #f2f2f2', fontSize: '13px', color: '#5f6368', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={includeSecondary} onChange={e => setIncludeSecondary(e.target.checked)} />
+                  Also send to secondary email ({selectedProduct.provider_secondary_email})
+                </label>
+              )}
 
               {/* CC field row */}
               {showCc && (
@@ -2825,110 +2792,25 @@ export default function BuyerDashboard() {
             }}>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                {/* Blue pill Send button with dropdown */}
-                <div style={{ position: 'relative' }}>
-                  <div style={{ display: 'flex', borderRadius: '24px', overflow: 'hidden', background: '#0b57d0' }}>
-                    <button 
-                      onClick={() => setShowSendDropdown(!showSendDropdown)}
-                      style={{ 
-                        background: 'none',
-                        border: 'none',
-                        color: '#fff',
-                        padding: '10px 24px',
-                        fontSize: '14px',
-                        fontWeight: '500',
-                        cursor: 'pointer',
-                        transition: 'background 0.2s',
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#084bb8'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                    >
-                      Send Options
-                    </button>
-                    <div style={{ width: '1px', background: 'rgba(255,255,255,0.2)' }}></div>
-                    <button 
-                      onClick={() => setShowSendDropdown(!showSendDropdown)}
-                      style={{ 
-                        background: 'none',
-                        border: 'none',
-                        color: '#fff',
-                        padding: '10px 12px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#084bb8'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                    >
-                      <span style={{ fontSize: '10px' }}>▼</span>
-                    </button>
-                  </div>
-
-                  {showSendDropdown && (
-                    <>
-                      <div 
-                        style={{ position: 'fixed', inset: 0, zIndex: 1005 }} 
-                        onClick={() => setShowSendDropdown(false)} 
-                      />
-                      <div style={{
-                        position: 'absolute',
-                        bottom: '100%',
-                        left: 0,
-                        marginBottom: '8px',
-                        background: 'white',
-                        border: '1px solid #ccc',
-                        borderRadius: '8px',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-                        width: '240px',
-                        zIndex: 1010,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        overflow: 'hidden',
-                      }}>
-                        <div style={{ padding: '8px 12px', fontSize: '12px', color: '#666', borderBottom: '1px solid #eee', fontWeight: 'bold' }}>
-                          Select Email Client
-                        </div>
-                        {[
-                          { id: 'gmail', name: 'Google Mail (Gmail)', desc: 'Open in Gmail web' },
-                          { id: 'yahoo', name: 'Yahoo Mail', desc: 'Open in Yahoo Mail web' },
-                          { id: 'outlook', name: 'Outlook Web', desc: 'Open in Outlook web' },
-                          { id: 'mailto', name: 'Default Mail App', desc: 'Use system default client' }
-                        ].map(client => (
-                          <button
-                            key={client.id}
-                            onClick={() => {
-                              setShowSendDropdown(false);
-                              handleSendInquiry(client.id);
-                            }}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              textAlign: 'left',
-                              padding: '10px 16px',
-                              fontSize: '14px',
-                              color: '#333',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '10px',
-                              width: '100%',
-                              transition: 'background 0.15s'
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.background = '#f2f2f2'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                          >
-                            
-                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                              <span style={{ fontWeight: '500' }}>{client.name}</span>
-                              <span style={{ fontSize: '11px', color: '#888' }}>{client.desc}</span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+                {/* Blue pill Send button */}
+                <button
+                  type="button"
+                  onClick={handleSendInquiry}
+                  disabled={sendingIds.has(selectedProduct.id)}
+                  style={{
+                    background: '#0b57d0',
+                    border: 'none',
+                    borderRadius: '24px',
+                    color: '#fff',
+                    padding: '10px 24px',
+                    fontSize: '14px',
+                    fontWeight: '500',
+                    cursor: sendingIds.has(selectedProduct.id) ? 'default' : 'pointer',
+                    opacity: sendingIds.has(selectedProduct.id) ? 0.7 : 1,
+                  }}
+                >
+                  {sendingIds.has(selectedProduct.id) ? 'Sending…' : 'Send'}
+                </button>
 
                 {/* Toolbar icons matching Gmail */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#444746' }}>
@@ -3053,8 +2935,19 @@ export default function BuyerDashboard() {
                   <div style={{ padding: '0.75rem 1.15rem', borderBottom: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: '0.84rem', background: '#ffffff' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                       <span style={{ color: '#64748b', fontWeight: 600, width: 68, flexShrink: 0 }}>To:</span>
-                      <span style={{ color: '#0f172a' }}>{draft.company_name}{draft.provider_email ? ` <${draft.provider_email}>` : ''}</span>
+                      <span style={{ color: '#0f172a' }}>{draft.company_name}{draft.provider_email ? ` <${draft.provider_email}>` : ''}{draft.provider_secondary_email && draft.includeSecondary !== false ? `, <${draft.provider_secondary_email}>` : ''}</span>
                     </div>
+                    {draft.provider_secondary_email && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#475569', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={draft.includeSecondary !== false}
+                          onChange={e => updateBulkDraft(draft.provider_id, { includeSecondary: e.target.checked })}
+                          disabled={sendingBulk}
+                        />
+                        Also send to secondary email ({draft.provider_secondary_email})
+                      </label>
+                    )}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                       <label htmlFor={`bulk-subject-${draft.provider_id}`} style={{ color: '#64748b', fontWeight: 600, width: 68, flexShrink: 0 }}>Subject:</label>
                       <input
@@ -3482,7 +3375,7 @@ export default function BuyerDashboard() {
                         color: v.emailStatus === 'sent' ? '#047857' : '#b45309',
                       }}
                     >
-                      {v.emailStatus === 'sent' ? 'Email Sent' : 'Registered — Send via Mail App'}
+                      {v.emailStatus === 'sent' ? 'Email Sent' : 'Registered — Email Not Sent'}
                     </span>
                   </div>
 
@@ -3503,34 +3396,10 @@ export default function BuyerDashboard() {
                     ))}
                   </ul>
 
-                  {v.emailStatus !== 'sent' && v.provider_email && (
-                    <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <a
-                        href={getEmailClientUrl('gmail', v.provider_email, v.subject, v.body)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-secondary btn-sm"
-                        style={{ textDecoration: 'none' }}
-                      >
-                        Open in Gmail
-                      </a>
-                      <a
-                        href={getEmailClientUrl('outlook', v.provider_email, v.subject, v.body)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-secondary btn-sm"
-                        style={{ textDecoration: 'none' }}
-                      >
-                        Open in Outlook
-                      </a>
-                      <a
-                        href={getEmailClientUrl('mailto', v.provider_email, v.subject, v.body)}
-                        className="btn btn-secondary btn-sm"
-                        style={{ textDecoration: 'none' }}
-                      >
-                        Default Mail App
-                      </a>
-                    </div>
+                  {v.emailStatus !== 'sent' && (
+                    <p style={{ margin: '0.75rem 0 0', fontSize: '0.84rem', color: '#b45309' }}>
+                      The email could not be delivered. Your enquiry is registered, and you can email this seller again from My recents.
+                    </p>
                   )}
                 </div>
               ))}

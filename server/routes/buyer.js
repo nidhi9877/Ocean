@@ -2,7 +2,8 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { sendInquiryEmail, sendProviderNotification, sendBulkInquiryEmail, buildBulkInquiryDraft, buildBulkInquiryEmailHTML, sendStockRequestAlert } from '../utils/email.js';
+import { sendBuyerMessageToSeller, sendBulkInquiryEmail, buildBulkInquiryDraft, buildBulkInquiryEmailHTML, sendStockRequestAlert } from '../utils/email.js';
+import { maskEmail, maskSellerEmails } from '../utils/maskEmail.js';
 import { debitWallet, creditWallet, getWalletSettings } from '../utils/wallet.js';
 
 const router = Router();
@@ -163,10 +164,27 @@ router.post('/stock-requests', async (req, res) => {
   }
 });
 
-// ─── POST /inquiries — Send inquiry + professional email to vendor ───────────
-// Accepts an array of product selections, inserts inquiry records into the DB,
-// and fires off a Resend-powered HTML email to each vendor with full product
-// details. Sets Reply-To to the buyer's email so vendors can reply directly.
+// Validates a mail composed by the buyer; returns { error } or the cleaned mail
+function readBuyerMail({ subject, body, cc, bcc }) {
+  const mail = {
+    subject: String(subject || '').replace(/\s+/g, ' ').trim(),
+    text: String(body || '').trim(),
+  };
+  if (!mail.subject || !mail.text) return { error: 'Please enter a subject and a message.' };
+  if (mail.subject.length > 300 || mail.text.length > 20000) return { error: 'This message is too long. Please shorten it.' };
+  for (const [key, value] of Object.entries({ cc, bcc })) {
+    mail[key] = String(value || '').split(/[,;]/).map(a => a.trim()).filter(Boolean);
+    if (mail[key].length > 10) return { error: `Please enter at most 10 ${key.toUpperCase()} addresses.` };
+    const invalid = mail[key].find(a => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a));
+    if (invalid) return { error: `"${invalid}" is not a valid ${key.toUpperCase()} email address.` };
+  }
+  return mail;
+}
+
+// ─── POST /inquiries — Register an inquiry and mail it to the seller ──────────
+// Accepts an array of product selections and inserts inquiry records into the DB. With
+// `message` ({ subject, body, includeSecondary }) the server also mails it to the sellers of
+// those products, because buyers only ever see a masked seller address.
 router.post('/inquiries', authenticateToken, async (req, res) => {
   try {
     if (req.user.role === 'reseller') {
@@ -195,6 +213,10 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'ETA is compulsory for sending an inquiry.' });
     }
 
+    const { message } = req.body;
+    const mail = message ? readBuyerMail({ ...message, cc, bcc }) : null;
+    if (mail?.error) return res.status(400).json({ error: mail.error });
+
     // Get the buyer profile
     const buyerProfile = await sql`
       SELECT b.id, b.email as buyer_email, u.username as buyer_name
@@ -208,7 +230,6 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
 
     const buyer_id = buyerProfile[0].id;
     const buyerEmail = buyerProfile[0].buyer_email;
-    const buyerName = buyerProfile[0].buyer_name;
 
     // Frozen (inactive) sellers can't receive enquiries — their listings are hidden
     const providerIds = [...new Set(selections.map(s => Number(s.provider_id)).filter(Boolean))];
@@ -260,13 +281,79 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
       throw insertError;
     }
 
+    // The inquiry is already registered, so a mail failure is reported rather than failing the request
+    let emailSent = false;
+    if (mail) {
+      try {
+        const sellers = await sql`
+          SELECT DISTINCT pr.id, pr.email, pr.secondary_email
+          FROM products p JOIN providers pr ON pr.id = p.provider_id
+          WHERE p.id = ANY(${selections.map(s => Number(s.product_id)).filter(Boolean)}) AND pr.frozen_at IS NULL
+        `;
+        for (const seller of sellers) {
+          const to = [seller.email, message.includeSecondary === false ? null : seller.secondary_email].filter(Boolean);
+          await sendBuyerMessageToSeller({ ...mail, to, buyerEmail });
+        }
+        emailSent = sellers.length > 0;
+      } catch (mailErr) {
+        console.error('Inquiry email failed:', mailErr.message);
+      }
+    }
+
     res.status(201).json({ 
       message: 'Inquiries registered successfully.',
+      emailSent,
       ...(charge && { charged: charge.amount, walletBalance: charge.balance }),
     });
   } catch (error) {
     console.error('Error posting inquiry:', error);
     res.status(500).json({ error: 'Internal server error while registering inquiry' });
+  }
+});
+
+// ─── POST /inquiries/message — Mail the seller of an item listed in My Recents ───
+router.post('/inquiries/message', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role === 'reseller') {
+      return res.status(403).json({
+        error: 'Manual enquiries to individual seller accounts are restricted for reseller accounts.',
+        resellerRestricted: true,
+      });
+    }
+    const { item_type } = req.body;
+    const itemId = Number(req.body.item_id);
+    if (!Number.isInteger(itemId) || itemId <= 0 || !['inquiry', 'search'].includes(item_type)) {
+      return res.status(400).json({ error: 'Invalid item.' });
+    }
+    const mail = readBuyerMail(req.body);
+    if (mail.error) return res.status(400).json({ error: mail.error });
+
+    // Only items in the buyer's own list can be mailed about
+    const [seller] = item_type === 'inquiry'
+      ? await sql`
+          SELECT pr.email, pr.secondary_email, pr.frozen_at, b.email AS buyer_email
+          FROM inquiries i JOIN buyers b ON b.id = i.buyer_id JOIN providers pr ON pr.id = i.provider_id
+          WHERE i.id = ${itemId} AND b.user_id = ${req.user.id}`
+      : await sql`
+          SELECT pr.email, pr.secondary_email, pr.frozen_at, b.email AS buyer_email
+          FROM buyer_searches s JOIN buyers b ON b.id = s.buyer_id
+          JOIN products p ON p.id = s.product_id JOIN providers pr ON pr.id = p.provider_id
+          WHERE s.id = ${itemId} AND b.user_id = ${req.user.id}`;
+    if (!seller) return res.status(404).json({ error: 'This item is no longer in your recents.' });
+    if (seller.frozen_at) return res.status(409).json({ error: 'This seller is currently unavailable.' });
+
+    try {
+      await sendBuyerMessageToSeller({
+        ...mail, to: [seller.email, seller.secondary_email].filter(Boolean), buyerEmail: seller.buyer_email,
+      });
+    } catch (mailErr) {
+      console.error('Seller message failed:', mailErr.message);
+      return res.status(502).json({ error: 'The email could not be sent. Please try again later.' });
+    }
+    res.json({ message: 'Email sent.' });
+  } catch (error) {
+    console.error('Error sending seller message:', error);
+    res.status(500).json({ error: 'Internal server error while sending the email.' });
   }
 });
 
@@ -367,7 +454,7 @@ async function prepareBulkEnquiryContext(req) {
 
   const productRows = await sql`
     SELECT p.*, pr.id AS vendor_id, pr.company_name AS vendor_company_name,
-           pr.email AS vendor_email, pr.frozen_at AS vendor_frozen_at,
+           pr.email AS vendor_email, pr.secondary_email AS vendor_secondary_email, pr.frozen_at AS vendor_frozen_at,
            u.username AS vendor_username
     FROM products p
     JOIN providers pr ON pr.id = p.provider_id
@@ -397,6 +484,7 @@ async function prepareBulkEnquiryContext(req) {
         provider_id: row.vendor_id,
         company_name: row.vendor_company_name || row.vendor_username || 'Vendor',
         vendor_email: row.vendor_email,
+        vendor_secondary_email: row.vendor_secondary_email,
         products: [],
       });
     }
@@ -456,7 +544,9 @@ router.post('/bulk-inquiries/preview', authenticateToken, async (req, res) => {
       vendorDrafts.push({
         provider_id: group.provider_id,
         company_name: group.company_name,
-        provider_email: group.vendor_email,
+        provider_email: maskEmail(group.vendor_email),
+        provider_secondary_email: maskEmail(group.vendor_secondary_email),
+        includeSecondary: true,
         mailRef,
         product_count: group.products.length,
         products: group.products.map(p => ({
@@ -577,14 +667,30 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
         };
       });
 
-      for (const product of group.products) {
+      // Goes to the primary and (if set) secondary email, unless the buyer opted out of the secondary
+      const recipients = [group.vendor_email, editedDraft.includeSecondary === false ? null : group.vendor_secondary_email].filter(Boolean);
+
+      // Rows of one bulk mail are tied together by mail_ref. broadcast_id stays unique per row because
+      // accepting one inquiry marks the others with the same broadcast_id as missed.
+      for (const product of effectiveProducts) {
+        const itemDetails = JSON.stringify({
+          product_name: product.product_name || product.category || '',
+          category: product.category || '',
+          brand: product.brand || '',
+          model_number: product.model_number || '',
+          part_number: product.part_number || '',
+          equipment_condition: product.equipment_condition || '',
+          quantity: product.quantity ?? '',
+        });
         await sql`
           INSERT INTO inquiries (
-            buyer_id, provider_id, product_id, destination_location, eta, etd, vessel_name, target_price, broadcast_id, cc, bcc
+            buyer_id, provider_id, product_id, destination_location, eta, etd, vessel_name, target_price, broadcast_id, cc, bcc,
+            mail_ref, required_quantity, item_details
           )
           VALUES (
             ${buyer_id}, ${group.provider_id}, ${product.id}, ${finalDestination}, ${finalEta}, ${finalEtd},
-            ${finalVessel}, NULL, ${crypto.randomUUID()}, ${cc || null}, ${bcc || null}
+            ${finalVessel}, NULL, ${crypto.randomUUID()}, ${cc || null}, ${bcc || null},
+            ${mailRef}, ${finalDeliveryRequirements.quantity}, ${itemDetails}::jsonb
           )
         `;
       }
@@ -609,7 +715,7 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
       try {
         await sendBulkInquiryEmail({
           vendorName: group.company_name,
-          vendorEmail: group.vendor_email,
+          vendorEmail: recipients,
           products: effectiveProducts,
           deliveryPort: finalDestination,
           deliveryRequirements: finalDeliveryRequirements,
@@ -627,14 +733,15 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
         emailsSent++;
       } catch (mailErr) {
         emailStatus = 'failed';
-        emailError = mailErr.message;
+        // Not mailErr.message: transport errors can quote the seller's address
+        emailError = 'The email could not be delivered.';
         emailsFailed++;
       }
 
       vendorSummaries.push({
         provider_id: group.provider_id,
         company_name: group.company_name,
-        provider_email: group.vendor_email,
+        provider_email: recipients.map(maskEmail).join(', '),
         mailRef,
         product_count: effectiveProducts.length,
         products: effectiveProducts.map(p => ({
@@ -655,7 +762,7 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
     res.status(201).json({
       message: emailsFailed === 0
         ? `Bulk enquiry sent! ${productRows.length} product(s) grouped into ${vendorGroups.size} consolidated vendor email(s).`
-        : `Enquiries registered for ${productRows.length} product(s) across ${vendorGroups.size} vendor(s). ${emailsSent} email(s) sent automatically; ${emailsFailed} need manual mail client sending.`,
+        : `Enquiries registered for ${productRows.length} product(s) across ${vendorGroups.size} vendor(s). ${emailsSent} email(s) sent automatically; ${emailsFailed} could not be emailed.`,
       totalProducts: productRows.length,
       totalVendors: vendorGroups.size,
       emailsSent,
@@ -727,6 +834,9 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
         i.etd,
         i.cc,
         i.bcc,
+        i.mail_ref,
+        i.required_quantity,
+        i.item_details,
         i.created_at,
         p.product_name,
         p.part_number,
@@ -784,7 +894,7 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
 
-    res.json(combined);
+    res.json(combined.map(maskSellerEmails));
   } catch (error) {
     console.error('Inquiries/Recents fetch error:', error);
     res.status(500).json({ error: 'Internal server error while fetching recents.' });

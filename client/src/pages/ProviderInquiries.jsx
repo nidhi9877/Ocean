@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import { Link } from 'react-router-dom';
+import { groupInquiries, bulkQuoteParts, buildBulkQuoteText } from '../utils/bulkInquiries';
 
 const API = '/api';
 
@@ -42,6 +44,53 @@ const getEmailClientUrl = (clientType, to, subject, body, cc, bcc) => {
   }
 };
 
+// Longest compose link each client opens reliably; longer mails are copied for pasting instead
+const maxUrlLength = (clientType) => (clientType === 'mailto' ? 2000 : 7500);
+
+const itemCell = { padding: '6px 8px', border: '1px solid #cbd5e1', textAlign: 'left', verticalAlign: 'top' };
+
+// Items of one bulk inquiry; with onCost it gets the Unit Cost column for the seller to fill in
+function BulkItemsTable({ items, costs, onCost }) {
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+        <thead>
+          <tr style={{ background: '#f1f5f9', color: '#0f2942' }}>
+            {['#', 'Product', 'Equipment', 'Brand / Model', 'Part No.', 'Condition', 'Stock', ...(onCost ? ['Unit Cost'] : [])].map(h => (
+              <th key={h} style={itemCell}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item, idx) => (
+            <tr key={item.id}>
+              <td style={itemCell}>{idx + 1}</td>
+              <td style={{ ...itemCell, fontWeight: 600 }}>{item.product_name || item.category || 'Product'}</td>
+              <td style={itemCell}>{item.category || 'N/A'}</td>
+              <td style={itemCell}>{[item.brand, item.model_number].filter(Boolean).join(' / ') || 'N/A'}</td>
+              <td style={itemCell}>{item.part_number || 'N/A'}</td>
+              <td style={itemCell}>{item.equipment_condition || 'N/A'}</td>
+              <td style={itemCell}>{item.quantity ?? 'N/A'}</td>
+              {onCost && (
+                <td style={{ ...itemCell, minWidth: 110 }}>
+                  <input
+                    type="text"
+                    aria-label={`Unit cost for ${item.product_name || `item ${idx + 1}`}`}
+                    placeholder="e.g. USD 500"
+                    value={costs[item.id] || ''}
+                    onChange={e => onCost(item.id, e.target.value)}
+                    style={{ width: '100%', padding: '4px 6px', border: '1px solid #94a3b8', borderRadius: '4px', fontSize: '13px', color: '#202124', background: '#fff' }}
+                  />
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function ProviderInquiries() {
   const { token } = useAuth();
   const [inquiries, setInquiries] = useState([]);
@@ -49,13 +98,23 @@ export default function ProviderInquiries() {
   const [showComposeModal, setShowComposeModal] = useState(false);
   const [selectedInquiry, setSelectedInquiry] = useState(null);
   const [emailData, setEmailData] = useState({ cc: '', bcc: '', subject: '', body: '' });
+  const [costs, setCosts] = useState({}); // unit cost typed per inquiry id (bulk quotation)
   const [showCc, setShowCc] = useState(false);
   const [showBcc, setShowBcc] = useState(false);
   const [showSendDropdown, setShowSendDropdown] = useState(false);
 
   const openComposeModal = (inquiry) => {
     setSelectedInquiry(inquiry);
-    
+    setCosts({});
+
+    if (inquiry.items) {
+      setShowCc(!!inquiry.cc);
+      setShowBcc(!!inquiry.bcc);
+      setEmailData({ cc: inquiry.cc || '', bcc: inquiry.bcc || '', ...bulkQuoteParts(inquiry) });
+      setShowComposeModal(true);
+      return;
+    }
+
     const subject = `Regarding your inquiry for ${inquiry.product_name}`;
     const body = `Dear ${inquiry.buyer_username},\n\nThank you for your inquiry regarding our product.\n\n--- INQUIRY DETAILS ---\nProduct: ${inquiry.product_name}\nPart Number: ${inquiry.part_number || 'N/A'}\nDestination: ${inquiry.destination_location}\n\n--- VESSEL DETAILS ---\nShip Name: ${inquiry.ship_name} (${inquiry.ship_type})\nIMO Number: ${inquiry.imo_number}\n\nWe would love to discuss this further. Please reply to this email so we can coordinate the details.\n\nBest regards,\nSeller Team`;
     
@@ -76,7 +135,19 @@ export default function ProviderInquiries() {
     const cc = emailData.cc ? emailData.cc.trim() : '';
     const bcc = emailData.bcc ? emailData.bcc.trim() : '';
     
-    const emailUrl = getEmailClientUrl(clientType, to, emailData.subject, emailData.body, cc, bcc);
+    const body = selectedInquiry.items ? buildBulkQuoteText(selectedInquiry, emailData, costs) : emailData.body;
+    let emailUrl = getEmailClientUrl(clientType, to, emailData.subject, body, cc, bcc);
+
+    if (emailUrl.length > maxUrlLength(clientType)) {
+      if (!navigator.clipboard) {
+        toast.error('This mail is too long to open in your mail app. Please shorten the text and try again.');
+        return;
+      }
+      navigator.clipboard.writeText(body)
+        .then(() => toast.success('This quotation is too long to fill in automatically. It has been copied: paste it into the mail.', { duration: 10000 }))
+        .catch(() => toast.error('The quotation could not be copied. Please shorten the text and try again.'));
+      emailUrl = getEmailClientUrl(clientType, to, emailData.subject, '', cc, bcc);
+    }
     
     if (clientType === 'mailto') {
       window.location.href = emailUrl;
@@ -96,7 +167,7 @@ export default function ProviderInquiries() {
       const res = await axios.get(`${API}/seller/inquiries`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      setInquiries(res.data);
+      setInquiries(groupInquiries(res.data));
     } catch (err) {
       console.error('Failed to fetch inquiries:', err);
     } finally {
@@ -134,8 +205,13 @@ export default function ProviderInquiries() {
               <div key={inquiry.id} className="glass-card inquiry-card" style={{ flexWrap: 'wrap' }}>
                 <div style={{ flex: 1, minWidth: '300px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                    <h3 style={{ margin: 0, color: 'var(--text-primary)', fontFamily: "'Outfit', sans-serif" }}>{inquiry.product_name}</h3>
+                    <h3 style={{ margin: 0, color: 'var(--text-primary)', fontFamily: "'Outfit', sans-serif" }}>{inquiry.items ? `Bulk Inquiry: ${inquiry.items.length} item${inquiry.items.length === 1 ? '' : 's'}` : inquiry.product_name}</h3>
+                    {inquiry.items && (
+                      <span style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: 'var(--text-secondary)' }}>Ref #{inquiry.mail_ref}</span>
+                    )}
                   </div>
+
+                  {inquiry.items && <BulkItemsTable items={inquiry.items} />}
                   
                   <div className="inquiry-details">
                     <div>
@@ -148,7 +224,15 @@ export default function ProviderInquiries() {
                     <div>
                       <div className="inquiry-section-label">Request Details</div>
                       <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Destination:</strong> {inquiry.destination_location}</p>
-                      <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Part #:</strong> {inquiry.part_number || 'N/A'}</p>
+                      {inquiry.items ? (
+                        <>
+                          <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Vessel:</strong> {inquiry.vessel_name || 'N/A'}</p>
+                          <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>ETA / ETD:</strong> {inquiry.eta || 'N/A'} / {inquiry.etd || 'N/A'}</p>
+                          <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Min. Qty Required:</strong> {inquiry.required_quantity || 'N/A'}</p>
+                        </>
+                      ) : (
+                        <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Part #:</strong> {inquiry.part_number || 'N/A'}</p>
+                      )}
                       <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Date:</strong> {new Date(inquiry.created_at).toLocaleDateString()}</p>
                     </div>
                   </div>
@@ -178,9 +262,10 @@ export default function ProviderInquiries() {
             background: 'white', 
             borderRadius: '12px 12px 0 0', 
             boxShadow: '0 12px 32px rgba(0,0,0,0.15), 0 4px 8px rgba(0,0,0,0.1)', 
-            width: 600, 
+            width: selectedInquiry.items ? 860 : 600, 
             maxWidth: '94vw', 
-            height: '500px', 
+            height: selectedInquiry.items ? '660px' : '500px', 
+            maxHeight: '92vh',
             display: 'flex', 
             flexDirection: 'column', 
             overflow: 'hidden', 
@@ -340,7 +425,31 @@ export default function ProviderInquiries() {
                 />
               </div>
 
-              {/* Message Body Field */}
+              {/* Bulk quotation: opening text, items with a cost column, closing text */}
+              {selectedInquiry.items ? (
+                <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <textarea
+                    rows={6}
+                    aria-label="Opening text"
+                    value={emailData.intro}
+                    onChange={e => setEmailData(prev => ({ ...prev, intro: e.target.value }))}
+                    style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px', resize: 'vertical', fontSize: '14px', fontFamily: 'Arial, sans-serif', lineHeight: 1.5, color: '#202124', background: '#fff' }}
+                  />
+                  <BulkItemsTable
+                    items={selectedInquiry.items}
+                    costs={costs}
+                    onCost={(id, value) => setCosts(prev => ({ ...prev, [id]: value }))}
+                  />
+                  <textarea
+                    rows={13}
+                    aria-label="Delivery details and closing text"
+                    value={emailData.closing}
+                    onChange={e => setEmailData(prev => ({ ...prev, closing: e.target.value }))}
+                    style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px', resize: 'vertical', fontSize: '14px', fontFamily: 'Arial, sans-serif', lineHeight: 1.5, color: '#202124', background: '#fff' }}
+                  />
+                </div>
+              ) : (
+              /* Message Body Field */
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '16px' }}>
                 <textarea 
                   style={{ 
@@ -360,6 +469,7 @@ export default function ProviderInquiries() {
                   onChange={e => setEmailData(prev => ({ ...prev, body: e.target.value }))} 
                 />
               </div>
+              )}
 
             </div>
 

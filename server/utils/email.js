@@ -50,6 +50,21 @@ async function sendMail(mailOptions) {
   }
 }
 
+const splitAddresses = (value) => (Array.isArray(value) ? value : String(value || '').split(/[,;]/))
+  .map(a => String(a).trim()).filter(Boolean);
+
+// Mail from a buyer to a seller. Everyone on a mail can read its To line, so Cc/Bcc recipients
+// get their own copy instead of seeing the seller's address.
+async function sendMailToSeller({ cc, bcc, ...mailOptions }) {
+  const result = await sendMail(mailOptions);
+  if (result.error) return result;
+  for (const address of new Set([...splitAddresses(cc), ...splitAddresses(bcc)])) {
+    const copy = await sendMail({ ...mailOptions, to: address });
+    if (copy.error) console.error('Enquiry copy failed:', copy.error.message);
+  }
+  return result;
+}
+
 // System sender — must match the SMTP mailbox, or a verified domain in Resend (onboarding@resend.dev for testing)
 const SYSTEM_FROM = process.env.SYSTEM_EMAIL_FROM || 'MarineStockHub Marketplace <onboarding@resend.dev>';
 
@@ -773,7 +788,7 @@ export async function sendBulkInquiryEmail({
   if (cc) mailOptions.cc = cc;
   if (bcc) mailOptions.bcc = bcc;
 
-  const { data, error } = await sendMail(mailOptions);
+  const { data, error } = await sendMailToSeller(mailOptions);
   if (error) {
     console.error(`Bulk inquiry email error for ${vendorEmail}:`, error);
     throw new Error(`Email delivery failed: ${error.message}`);
@@ -781,6 +796,24 @@ export async function sendBulkInquiryEmail({
 
   console.log(`Bulk inquiry email sent to ${vendorEmail} for ${productCount} product(s) (Ref #${mailRef || 'N/A'}, Message ID: ${data?.id})`);
   return { messageId: data?.id, subject, text, mailRef };
+}
+
+
+// ─── Enquiry or follow-up as written by the buyer ───────────────────────────────
+// Sent by us so the buyer never needs the seller's address; replies go to the buyer.
+export async function sendBuyerMessageToSeller({ to, buyerEmail, cc, bcc, subject, text }) {
+  const { data, error } = await sendMailToSeller({
+    from: SYSTEM_FROM,
+    to,
+    ...(buyerEmail && { replyTo: buyerEmail }),
+    cc,
+    bcc,
+    subject,
+    text,
+    html: `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#202124;">${escapeHtml(text).replace(/\r?\n/g, '<br>')}</div>`,
+  });
+  if (error) throw new Error(`Email delivery failed: ${error.message}`);
+  return data;
 }
 
 

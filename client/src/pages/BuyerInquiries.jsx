@@ -4,44 +4,9 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import { Link } from 'react-router-dom';
+import { groupInquiries } from '../utils/bulkInquiries';
 
 const API = '/api';
-
-const getEmailClientUrl = (clientType, to, subject, body, cc, bcc) => {
-  const encTo = encodeURIComponent(to);
-  const encSubject = encodeURIComponent(subject);
-  const encBody = encodeURIComponent(body);
-  const ccParam = cc ? encodeURIComponent(cc) : '';
-  const bccParam = bcc ? encodeURIComponent(bcc) : '';
-
-  switch (clientType) {
-    case 'gmail': {
-      let url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encTo}&su=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'yahoo': {
-      let url = `https://compose.mail.yahoo.com/?to=${encTo}&subj=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'outlook': {
-      let url = `https://outlook.live.com/mail/0/deeplink/compose?to=${encTo}&subject=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'mailto':
-    default: {
-      let url = `mailto:${to}?subject=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-  }
-};
 
 const getExpiryInfo = (createdAt) => {
   const created = new Date(createdAt).getTime();
@@ -76,7 +41,7 @@ export default function BuyerInquiries() {
   const [emailData, setEmailData] = useState({ cc: '', bcc: '', subject: '', body: '' });
   const [showCc, setShowCc] = useState(false);
   const [showBcc, setShowBcc] = useState(false);
-  const [showSendDropdown, setShowSendDropdown] = useState(false);
+  const [sending, setSending] = useState(false);
 
   const openComposeModal = (item) => {
     if (user?.role === 'reseller') {
@@ -87,8 +52,13 @@ export default function BuyerInquiries() {
     const isSent = item.category === 'sent' || item.item_type === 'inquiry';
 
     if (isSent) {
-      const subject = `Follow-up on Inquiry for ${item.product_name}`;
-      const body = `Hello ${item.company_name} Team,\n\nI am writing to follow up on my inquiry.\n\n--- REQUEST DETAILS ---\nProduct: ${item.product_name}\nPart Number: ${item.part_number || 'N/A'}\nRequired Destination: ${item.destination_location || 'N/A'}${item.vessel_name ? `\nVessel Name: ${item.vessel_name}` : ''}${item.eta ? `\nETA: ${item.eta}` : ''}\n\nPlease let me know what further information or documentation is required from my side to finalize this booking.\n\nBest regards,\n${user?.username || 'Marine Market Buyer'}`;
+      const subject = item.items
+        ? `Follow-up on Bulk Inquiry [Ref #${item.mail_ref}]: ${item.items.length} Item${item.items.length === 1 ? '' : 's'}`
+        : `Follow-up on Inquiry for ${item.product_name}`;
+      const products = item.items
+        ? `Reference No.: #${item.mail_ref}\n${item.items.map((p, idx) => `${idx + 1}. ${p.product_name || p.category || 'Product'} (Part Number: ${p.part_number || 'N/A'})`).join('\n')}`
+        : `Product: ${item.product_name}\nPart Number: ${item.part_number || 'N/A'}`;
+      const body = `Hello ${item.company_name} Team,\n\nI am writing to follow up on my inquiry.\n\n--- REQUEST DETAILS ---\n${products}\nRequired Destination: ${item.destination_location || 'N/A'}${item.vessel_name ? `\nVessel Name: ${item.vessel_name}` : ''}${item.eta ? `\nETA: ${item.eta}` : ''}\n\nPlease let me know what further information or documentation is required from my side to finalize this booking.\n\nBest regards,\n${user?.username || 'Marine Market Buyer'}`;
       
       setShowCc(!!item.cc);
       setShowBcc(!!item.bcc);
@@ -116,26 +86,30 @@ export default function BuyerInquiries() {
     setShowComposeModal(true);
   };
 
-  const handleSendEmail = (clientType) => {
+  const handleSendEmail = async () => {
     if (user?.role === 'reseller') {
       toast.error('Manual enquiries to individual seller accounts are currently restricted for reseller accounts.');
       return;
     }
-    if (!selectedInquiry) return;
-    // Enquiries go to the seller's primary and (if set) secondary email
-    const to = [selectedInquiry.provider_email, selectedInquiry.provider_secondary_email].filter(Boolean).join(',');
-    const cc = emailData.cc ? emailData.cc.trim() : '';
-    const bcc = emailData.bcc ? emailData.bcc.trim() : '';
-    
-    const emailUrl = getEmailClientUrl(clientType, to, emailData.subject, emailData.body, cc, bcc);
-    
-    if (clientType === 'mailto') {
-      window.location.href = emailUrl;
-    } else {
-      window.open(emailUrl, '_blank', 'noreferrer');
+    if (!selectedInquiry || sending) return;
+    setSending(true);
+    try {
+      // Mailed by the server: the seller's address is masked here
+      await axios.post(`${API}/buyer/inquiries/message`, {
+        item_type: selectedInquiry.item_type,
+        item_id: selectedInquiry.id,
+        subject: emailData.subject,
+        body: emailData.body,
+        cc: emailData.cc,
+        bcc: emailData.bcc,
+      }, { headers: { Authorization: `Bearer ${token}` } });
+      toast.success(`Email sent to ${selectedInquiry.company_name}.`);
+      setShowComposeModal(false);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'The email could not be sent. Please try again.');
+    } finally {
+      setSending(false);
     }
-    
-    setShowComposeModal(false);
   };
 
   useEffect(() => {
@@ -147,7 +121,7 @@ export default function BuyerInquiries() {
       const res = await axios.get(`${API}/buyer/inquiries`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      setInquiries(res.data);
+      setInquiries(groupInquiries(res.data)); // products of one bulk mail are shown as one inquiry
     } catch (err) {
       console.error('Failed to fetch inquiries:', err);
     } finally {
@@ -188,9 +162,9 @@ export default function BuyerInquiries() {
                 <div key={`${item.category}-${item.id}`} className="glass-card inquiry-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1.5rem', padding: '1.25rem 1.5rem', flexWrap: 'wrap' }}>
                   <div style={{ flex: 1, minWidth: '280px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
-                      <h3 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)', fontFamily: "'Outfit', sans-serif" }}>{item.product_name}</h3>
+                      <h3 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)', fontFamily: "'Outfit', sans-serif" }}>{item.items ? `Bulk Inquiry: ${item.items.length} item${item.items.length === 1 ? '' : 's'}` : item.product_name}</h3>
                       <span style={{ fontSize: '0.82rem', fontFamily: 'monospace', color: 'var(--text-secondary)', background: 'rgba(37,99,235,0.06)', padding: '0.15rem 0.4rem', borderRadius: '4px', border: '1px solid rgba(37,99,235,0.1)' }}>
-                        Part #: {item.part_number || 'N/A'}
+                        {item.items ? `Ref #${item.mail_ref}` : `Part #: ${item.part_number || 'N/A'}`}
                       </span>
                       <span style={{
                         fontSize: '0.78rem',
@@ -222,6 +196,18 @@ export default function BuyerInquiries() {
                       </span>
                     </div>
                     
+                    {item.items && (
+                      <ol style={{ margin: '0.6rem 0 0', paddingLeft: '1.25rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                        {item.items.map(p => (
+                          <li key={p.id} style={{ margin: '0.2rem 0' }}>
+                            <strong style={{ color: 'var(--text-primary)' }}>{p.product_name || p.category || 'Product'}</strong>
+                            {[p.brand, p.model_number].some(Boolean) && ` — ${[p.brand, p.model_number].filter(Boolean).join(' / ')}`}
+                            {` · Part #: ${p.part_number || 'N/A'}`}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+
                     <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
                         <strong>Seller:</strong> {item.company_name}
@@ -487,110 +473,25 @@ export default function BuyerInquiries() {
             }}>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                {/* Blue pill Send button with dropdown */}
-                <div style={{ position: 'relative' }}>
-                  <div style={{ display: 'flex', borderRadius: '24px', overflow: 'hidden', background: '#0b57d0' }}>
-                    <button 
-                      onClick={() => setShowSendDropdown(!showSendDropdown)}
-                      style={{ 
-                        background: 'none',
-                        border: 'none',
-                        color: '#fff',
-                        padding: '10px 24px',
-                        fontSize: '14px',
-                        fontWeight: '500',
-                        cursor: 'pointer',
-                        transition: 'background 0.2s',
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#084bb8'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                    >
-                      Send Options
-                    </button>
-                    <div style={{ width: '1px', background: 'rgba(255,255,255,0.2)' }}></div>
-                    <button 
-                      onClick={() => setShowSendDropdown(!showSendDropdown)}
-                      style={{ 
-                        background: 'none',
-                        border: 'none',
-                        color: '#fff',
-                        padding: '10px 12px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#084bb8'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                    >
-                      <span style={{ fontSize: '10px' }}>▼</span>
-                    </button>
-                  </div>
-
-                  {showSendDropdown && (
-                    <>
-                      <div 
-                        style={{ position: 'fixed', inset: 0, zIndex: 1005 }} 
-                        onClick={() => setShowSendDropdown(false)} 
-                      />
-                      <div style={{
-                        position: 'absolute',
-                        bottom: '100%',
-                        left: 0,
-                        marginBottom: '8px',
-                        background: 'white',
-                        border: '1px solid #ccc',
-                        borderRadius: '8px',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-                        width: '240px',
-                        zIndex: 1010,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        overflow: 'hidden',
-                      }}>
-                        <div style={{ padding: '8px 12px', fontSize: '12px', color: '#666', borderBottom: '1px solid #eee', fontWeight: 'bold' }}>
-                          Select Email Client
-                        </div>
-                        {[
-                          { id: 'gmail', name: 'Google Mail (Gmail)', desc: 'Open in Gmail web' },
-                          { id: 'yahoo', name: 'Yahoo Mail', desc: 'Open in Yahoo Mail web' },
-                          { id: 'outlook', name: 'Outlook Web', desc: 'Open in Outlook web' },
-                          { id: 'mailto', name: 'Default Mail App', desc: 'Use system default client' }
-                        ].map(client => (
-                          <button
-                            key={client.id}
-                            onClick={() => {
-                              setShowSendDropdown(false);
-                              handleSendEmail(client.id);
-                            }}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              textAlign: 'left',
-                              padding: '10px 16px',
-                              fontSize: '14px',
-                              color: '#333',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '10px',
-                              width: '100%',
-                              transition: 'background 0.15s'
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.background = '#f2f2f2'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                          >
-                            
-                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                              <span style={{ fontWeight: '500' }}>{client.name}</span>
-                              <span style={{ fontSize: '11px', color: '#888' }}>{client.desc}</span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+                {/* Blue pill Send button */}
+                <button
+                  type="button"
+                  onClick={handleSendEmail}
+                  disabled={sending}
+                  style={{
+                    background: '#0b57d0',
+                    border: 'none',
+                    borderRadius: '24px',
+                    color: '#fff',
+                    padding: '10px 24px',
+                    fontSize: '14px',
+                    fontWeight: '500',
+                    cursor: sending ? 'default' : 'pointer',
+                    opacity: sending ? 0.7 : 1,
+                  }}
+                >
+                  {sending ? 'Sending…' : 'Send'}
+                </button>
 
                 {/* Toolbar icons matching Gmail */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#444746' }}>

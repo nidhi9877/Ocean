@@ -302,6 +302,11 @@ export async function initDatabase() {
         sql`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS eta VARCHAR(100)`,
         sql`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS etd VARCHAR(100)`,
         sql`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS vessel_name VARCHAR(255)`,
+        // Bulk enquiries: all rows sent to one seller in one mail share a mail_ref. item_details keeps
+        // the item as the buyer worded it in the mail.
+        sql`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS mail_ref VARCHAR(50)`,
+        sql`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS required_quantity TEXT`,
+        sql`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS item_details JSONB`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50) DEFAULT 'pre-payment'`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'pending'`,
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS country VARCHAR(100)`,

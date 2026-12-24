@@ -5,6 +5,7 @@ import { validateCompanyEmail } from '../utils/emailValidator.js';
 import jwt from 'jsonwebtoken';
 import { getFreezeStatus, getSellerStockStatus } from '../utils/sellerActivity.js';
 import { sendUnfreezeRequestAlert } from '../utils/email.js';
+import { maskSellerEmails } from '../utils/maskEmail.js';
 import { SUGGEST_FIELDS, rankSuggestions } from '../utils/suggestions.js';
 
 const router = Router();
@@ -336,15 +337,15 @@ router.get('/profile', authenticateToken, async (req, res) => {
 });
 
 // The stock list is open to visitors, so only what the marketplace table shows leaves the
-// server. Seller identity and contact details go to signed-in buyers, who need them to
-// send an enquiry.
+// server. Signed-in buyers also get the seller's identity, with the email addresses masked:
+// enquiries are mailed by the server.
 const PUBLIC_PRODUCT_FIELDS = [
   'id', 'provider_id', 'product_name', 'category', 'part_category', 'brand', 'model_number', 'part_number',
   'location', 'quantity', 'service_type', 'payment_mode', 'equipment_condition', 'warranty',
   'created_at', 'updated_at', 'last_updated', 'relevance_score',
 ];
 const productsFor = (user, products) => user?.role === 'buyer'
-  ? products
+  ? products.map(maskSellerEmails)
   : products.map(p => Object.fromEntries(PUBLIC_PRODUCT_FIELDS.filter(f => f in p).map(f => [f, p[f]])));
 
 // Fuzzy search products (typo-tolerant, like Elasticsearch)
@@ -448,7 +449,7 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
 
     const inquiries = await sql`
       SELECT i.*, 
-             p.product_name, p.part_number,
+             p.product_name, p.part_number, p.category, p.brand, p.model_number, p.equipment_condition, p.quantity,
              b.ship_name, b.imo_number, b.ship_type, b.email as buyer_email, b.phone as buyer_phone,
              u.username as buyer_username
       FROM inquiries i
