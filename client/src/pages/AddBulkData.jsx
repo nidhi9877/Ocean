@@ -20,6 +20,7 @@ const ROW_FIELDS = {
   category: 'equipment',
   brand: 'manufacturer',
   model_number: 'modelNumber',
+  product_name: 'partName',
   manufactured_at: 'yearOfManufacturer',
   location: 'stockLocation',
   quantity: 'qunatity',

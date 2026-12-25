@@ -429,11 +429,6 @@ export function buildBulkInquiryDraft({
     `Date: ${formattedDate}`,
     ...(mailRef ? [`Enquiry Reference No.: #${mailRef}`] : []),
     '',
-    `To,`,
-    `${vendorName}`,
-    '',
-    `Subject: ${subject}`,
-    '',
     greetingText,
     '',
     `Greetings from MarineStockHub.`,
@@ -535,8 +530,6 @@ export function buildBulkInquiryEmailHTML({
 
   const paragraph = (html, style = '') => `<p style="margin:0 0 14px 0;${style}">${html}</p>`;
   return layout(`
-    ${paragraph(`To,<br><strong>${escapeHtml(vendorName)}</strong>`)}
-    ${paragraph(`<strong>Subject:</strong> ${escapeHtml(subject)}`, 'padding:10px 14px;background-color:#f5f8fb;border:1px solid #dbe3ec;border-radius:6px;font-size:14px;')}
     ${paragraph(escapeHtml(greetingText), 'font-weight:600;')}
     ${paragraph('Greetings from MarineStockHub.')}
     ${paragraph(textToHtml(introText))}

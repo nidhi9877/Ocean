@@ -1291,11 +1291,6 @@ export default function BuyerDashboard() {
       `Date: ${issuedDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}`,
       ...(draft.mailRef ? [`Enquiry Reference No.: #${draft.mailRef}`] : []),
       '',
-      `To,`,
-      `${draft.company_name}`,
-      '',
-      `Subject: ${draft.subject || ''}`,
-      '',
       draft.customGreeting || `Dear ${draft.company_name} Team,`,
       '',
       `Greetings from MarineStockHub.`,
@@ -3023,13 +3018,6 @@ export default function BuyerDashboard() {
 
                       {/* Formal Letter Body */}
                       <div style={{ padding: '1.35rem', color: '#1e293b', fontSize: '0.88rem', lineHeight: 1.65 }}>
-                        <div style={{ color: '#64748b', fontSize: '0.8rem', fontWeight: 600 }}>To,</div>
-                        <div style={{ color: '#0f172a', fontWeight: 700, fontSize: '0.95rem', marginBottom: '0.85rem' }}>{draft.company_name}</div>
-
-                        <div style={{ padding: '0.55rem 0.85rem', background: '#f8fafc', borderLeft: '3px solid #0284c7', marginBottom: '1rem', fontSize: '0.84rem', color: '#0f172a' }}>
-                          <strong>Subject:</strong> {draft.subject}
-                        </div>
-
                         <div style={{ marginBottom: '0.65rem' }}>
                           <input
                             type="text"

@@ -1,5 +1,5 @@
 // Columns a seller can fill for many rows at once. `key` is the products column.
-// Part name, part number and serial number are left out: they differ on every row.
+// Part number and serial number are left out: they differ on every row.
 //   options: fixed choices   suggest: offers values already used on the platform
 export const APPLY_ALL_FIELDS = [
   { key: 'warranty', label: 'Warranty', placeholder: 'e.g. 2 Years', maxLength: 100 },
@@ -14,6 +14,7 @@ export const APPLY_ALL_FIELDS = [
   { key: 'category', label: 'Equipment', suggest: true, maxLength: 100 },
   { key: 'brand', label: 'Manufacturer', suggest: true, maxLength: 100 },
   { key: 'model_number', label: 'Model', suggest: true, maxLength: 100 },
+  { key: 'product_name', label: 'Part Name', suggest: true, maxLength: 255 },
 ];
 
 // Asks before typed values are replaced. Yes/No style columns always hold a value, so they don't ask.

@@ -663,6 +663,7 @@ const APPLY_ALL = {
   category:            { ok: textUpTo(100), run: (v, ids, pid) => sql`UPDATE products SET category = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
   brand:               { ok: textUpTo(100), run: (v, ids, pid) => sql`UPDATE products SET brand = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
   model_number:        { ok: textUpTo(100), run: (v, ids, pid) => sql`UPDATE products SET model_number = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
+  product_name:        { ok: textUpTo(255), run: (v, ids, pid) => sql`UPDATE products SET product_name = ${v}, updated_at = NOW() WHERE id = ANY(${ids}) AND provider_id = ${pid} RETURNING id` },
 };
 
 router.post('/products/apply-all', authenticateToken, async (req, res) => {
