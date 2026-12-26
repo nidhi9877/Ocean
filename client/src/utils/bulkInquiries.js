@@ -1,3 +1,6 @@
+// Keep in step with server/utils/retention.js
+export const INQUIRY_RETENTION_DAYS = 30;
+
 // Bulk enquiries: one enquiry per mail reference, for the buyer's recents and the seller's quotation.
 
 // Rows sharing a mail_ref came from one bulk mail and become a single inquiry with an items list.
@@ -23,21 +26,23 @@ export function groupInquiries(rows) {
   return result;
 }
 
-// Editable parts of the quotation mail; the item table goes between intro and closing
-export function bulkQuoteParts(inquiry) {
+// Suggested follow-up mail from the seller
+export function sellerFollowUp(inquiry) {
   const count = inquiry.items.length;
+  const ref = inquiry.mail_ref;
+  const products = inquiry.items.map((p, idx) => `${idx + 1}. ${p.product_name || p.category || 'Product'} (Part Number: ${p.part_number || 'N/A'})`);
   return {
-    subject: `Quotation [Ref #${inquiry.mail_ref}]: ${count} Item${count === 1 ? '' : 's'} | MarineStockHub`,
-    intro: `Dear ${inquiry.buyer_username},\n\nThank you for your inquiry (Reference No. #${inquiry.mail_ref}). Please find our quotation for the requested equipment below.`,
-    closing: [
-      'DELIVERY & VESSEL DETAILS',
-      `Vessel Name: ${inquiry.vessel_name || 'N/A'}`,
-      `Destination Port: ${inquiry.destination_location || 'N/A'}`,
-      `Expected Arrival (ETA): ${inquiry.eta || 'N/A'}`,
-      `Expected Departure (ETD): ${inquiry.etd || 'N/A'}`,
-      `Minimum Qty Required: ${inquiry.required_quantity || 'N/A'}`,
+    subject: ref
+      ? `Follow-up on Inquiry [Ref #${ref}]: ${count} Item${count === 1 ? '' : 's'} | MarineStockHub`
+      : `Follow-up on Inquiry: ${inquiry.items[0].product_name || inquiry.items[0].category || 'Product'} | MarineStockHub`,
+    body: [
+      `Dear ${inquiry.buyer_name},`,
       '',
-      'Please reply to this email if you need any further details.',
+      `We are following up on your inquiry${ref ? ` (Reference No. #${ref})` : ''} for:`,
+      '',
+      ...products,
+      '',
+      'Please let us know if you have any questions or would like to go ahead with the order.',
       '',
       'Best regards,',
       'Seller Team',
@@ -45,25 +50,27 @@ export function bulkQuoteParts(inquiry) {
   };
 }
 
-// Mail apps only accept plain text through a compose link, so the table is one line per item
-export function buildBulkQuoteText(inquiry, { intro, closing }, costs) {
-  const rows = inquiry.items.map((item, idx) => [
-    idx + 1,
-    item.product_name || item.category || 'Product',
-    item.category || 'N/A',
-    [item.brand, item.model_number].filter(Boolean).join(' / ') || 'N/A',
-    item.part_number || 'N/A',
-    item.equipment_condition || 'N/A',
-    item.quantity ?? 'N/A',
-    costs[item.id]?.trim() || '________',
-  ].join(' | '));
-  return [
-    intro,
-    '',
-    'ITEMIZED QUOTATION',
-    '# | Product | Equipment | Brand / Model | Part No. | Condition | Stock | Unit Cost',
-    ...rows,
-    '',
-    closing,
-  ].join('\n');
+// Editable parts of the quotation mail; the item table goes between intro and closing.
+// Works for bulk enquiries (with a mail_ref) and single-product ones.
+export function quoteParts(inquiry) {
+  const count = inquiry.items.length;
+  const ref = inquiry.mail_ref;
+  return {
+    subject: ref
+      ? `Quotation [Ref #${ref}]: ${count} Item${count === 1 ? '' : 's'} | MarineStockHub`
+      : `Quotation: ${inquiry.product_name || inquiry.category || 'Your Inquiry'} | MarineStockHub`,
+    intro: `Dear ${inquiry.buyer_name},\n\nThank you for your inquiry${ref ? ` (Reference No. #${ref})` : ''}. Please find our quotation for the requested equipment below.`,
+    closing: [
+      'DELIVERY DETAILS',
+      `Destination Port: ${inquiry.destination_location || 'N/A'}`,
+      `Expected Arrival (ETA): ${inquiry.eta || 'N/A'}`,
+      `Expected Departure (ETD): ${inquiry.etd || 'N/A'}`,
+      ...(inquiry.required_quantity ? [`Minimum Qty Required: ${inquiry.required_quantity}`] : []),
+      '',
+      'If you need any further details, please use "Follow up mail" in My Recents on MarineStockHub.',
+      '',
+      'Best regards,',
+      'Seller Team',
+    ].join('\n'),
+  };
 }

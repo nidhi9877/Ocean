@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import { sql } from './db.js';
+import { INQUIRY_RETENTION_DAYS } from './utils/retention.js';
 import { sendLowStockEmail } from './utils/email.js';
 import { runSellerInactivityChecks } from './utils/sellerActivity.js';
 
@@ -9,23 +10,23 @@ const LOW_STOCK_EMAIL_TZ = process.env.LOW_STOCK_EMAIL_TZ || 'Asia/Kolkata';
 
 /**
  * MarineStockHub Background Cron Jobs
- * 1. Automatically deletes inquiry records older than 1 week (7 days).
+ * 1. Automatically deletes inquiry records older than INQUIRY_RETENTION_DAYS.
  * Runs every hour and also executes immediately upon server startup.
  */
 export function initCronJobs() {
-  console.log('⏳ Initializing MarineStockHub Background Cron Jobs (Auto-delete inquiries older than 7 days)...');
+  console.log(`⏳ Initializing MarineStockHub Background Cron Jobs (Auto-delete inquiries older than ${INQUIRY_RETENTION_DAYS} days)...`);
 
   // Helper function to clean up expired inquiries and searches
   const cleanupExpiredRecords = async (source = 'Scheduled') => {
     try {
       const deletedInquiries = await sql`
         DELETE FROM inquiries 
-        WHERE created_at < NOW() - INTERVAL '7 days'
+        WHERE created_at < NOW() - make_interval(days => ${INQUIRY_RETENTION_DAYS})
         RETURNING id
       `;
       const deletedSearches = await sql`
         DELETE FROM buyer_searches
-        WHERE created_at < NOW() - INTERVAL '7 days'
+        WHERE created_at < NOW() - make_interval(days => ${INQUIRY_RETENTION_DAYS})
         RETURNING id
       `;
       const deletedSessions = await sql`
@@ -34,7 +35,7 @@ export function initCronJobs() {
         RETURNING id
       `;
       if (deletedInquiries.length > 0 || deletedSearches.length > 0) {
-        console.log(`🧹 [${source} Cleanup] Deleted ${deletedInquiries.length} inquiry and ${deletedSearches.length} search record(s) older than 1 week (7 days).`);
+        console.log(`🧹 [${source} Cleanup] Deleted ${deletedInquiries.length} inquiry and ${deletedSearches.length} search record(s) older than ${INQUIRY_RETENTION_DAYS} days.`);
       }
     } catch (err) {
       console.error(`❌ [${source} Cleanup] Error cleaning up expired records:`, err.message);

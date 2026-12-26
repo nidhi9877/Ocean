@@ -4,13 +4,13 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import { Link } from 'react-router-dom';
-import { groupInquiries } from '../utils/bulkInquiries';
+import { groupInquiries, INQUIRY_RETENTION_DAYS } from '../utils/bulkInquiries';
 
 const API = '/api';
 
 const getExpiryInfo = (createdAt) => {
   const created = new Date(createdAt).getTime();
-  const expiresAt = created + 7 * 24 * 60 * 60 * 1000;
+  const expiresAt = created + INQUIRY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
   const now = Date.now();
   const diffMs = expiresAt - now;
 
@@ -54,7 +54,7 @@ export default function BuyerInquiries() {
       const products = item.items
         ? `Reference No.: #${item.mail_ref}\n${item.items.map((p, idx) => `${idx + 1}. ${p.product_name || p.category || 'Product'} (Part Number: ${p.part_number || 'N/A'})`).join('\n')}`
         : `Product: ${item.product_name}\nPart Number: ${item.part_number || 'N/A'}`;
-      const body = `Hello ${item.company_name} Team,\n\nI am writing to follow up on my inquiry.\n\n--- REQUEST DETAILS ---\n${products}\nRequired Destination: ${item.destination_location || 'N/A'}${item.vessel_name ? `\nVessel Name: ${item.vessel_name}` : ''}${item.eta ? `\nETA: ${item.eta}` : ''}\n\nPlease let me know what further information or documentation is required from my side to finalize this booking.\n\nBest regards,\n${user?.username || 'Marine Market Buyer'}`;
+      const body = `Hello ${item.company_name},\n\nI am writing to follow up on my inquiry.\n\n--- REQUEST DETAILS ---\n${products}\nRequired Destination: ${item.destination_location || 'N/A'}${item.eta ? `\nETA: ${item.eta}` : ''}\n\nPlease let me know what further information or documentation is required from my side to finalize this booking.\n\nBest regards,\n${item.buyer_name || 'Marine Market Buyer'}`;
       
       setShowCc(!!item.cc);
       setShowBcc(!!item.bcc);
@@ -67,7 +67,7 @@ export default function BuyerInquiries() {
     } else {
       // Searched product initial inquiry email
       const subject = `Purchase Inquiry: ${item.product_name} — MarineStockHub Marketplace`;
-      const body = `Dear ${item.company_name} Team,\n\nI am interested in purchasing the following listed product:\n\n- Product: ${item.product_name}\n- Brand: ${item.brand || 'N/A'}\n- Model: ${item.model_number || 'N/A'}\n- Part Number: ${item.part_number || 'N/A'}\n\nPlease let me know if you can fulfill this request and provide a price quote.\n\nBest regards,\n${user?.username || 'Buyer'}`;
+      const body = `Dear ${item.company_name},\n\nI am interested in purchasing the following listed product:\n\n- Product: ${item.product_name}\n- Brand: ${item.brand || 'N/A'}\n- Model: ${item.model_number || 'N/A'}\n- Part Number: ${item.part_number || 'N/A'}\n\nPlease let me know if you can fulfill this request and provide a price quote.\n\nBest regards,\n${item.buyer_name || 'Buyer'}`;
       
       setShowCc(false);
       setShowBcc(false);
@@ -129,7 +129,7 @@ export default function BuyerInquiries() {
         <div className="dashboard-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
             <h1>My Recents</h1>
-            <p>Track your searched products and sent inquiries. Records are automatically retained for <strong>1 week</strong> (7 days).</p>
+            <p>Track your searched products and sent inquiries. Records are automatically retained for <strong>{INQUIRY_RETENTION_DAYS} days</strong>.</p>
           </div>
           <Link to="/dashboard" className="btn btn-secondary">
             ← Back to Search
@@ -143,7 +143,7 @@ export default function BuyerInquiries() {
         ) : inquiries.length === 0 ? (
           <div className="glass-card empty-state">
             <h3>No recent activity</h3>
-            <p>You have no recent searches or sent inquiries from the last 7 days. Search for products to view details and contact sellers.</p>
+            <p>You have no recent searches or sent inquiries from the last {INQUIRY_RETENTION_DAYS} days. Search for products to view details and contact sellers.</p>
           </div>
         ) : (
           <div style={{ display: 'grid', gap: '1rem' }}>
@@ -213,7 +213,7 @@ export default function BuyerInquiries() {
                           )}
                           {item.vessel_name && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
-                              <strong>Vessel:</strong> {item.vessel_name}
+                              <strong>Vessel (only you see this):</strong> {item.vessel_name}
                             </div>
                           )}
                           {item.eta && (

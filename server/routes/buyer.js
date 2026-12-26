@@ -3,7 +3,9 @@ import crypto from 'crypto';
 import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { sendBuyerMessageToSeller, sendBulkInquiryEmail, buildBulkInquiryDraft, buildBulkInquiryEmailHTML, sendStockRequestAlert } from '../utils/email.js';
-import { maskEmail, maskSellerEmails } from '../utils/maskEmail.js';
+import { maskEmail, maskSeller, sellerName, buyerName } from '../utils/maskEmail.js';
+import { INQUIRY_RETENTION_DAYS } from '../utils/retention.js';
+import { readComposedMail } from '../utils/composedMail.js';
 import { debitWallet, creditWallet, getWallet, getWalletSettings } from '../utils/wallet.js';
 
 const router = Router();
@@ -164,23 +166,6 @@ router.post('/stock-requests', async (req, res) => {
   }
 });
 
-// Validates a mail composed by the buyer; returns { error } or the cleaned mail
-function readBuyerMail({ subject, body, cc, bcc }) {
-  const mail = {
-    subject: String(subject || '').replace(/\s+/g, ' ').trim(),
-    text: String(body || '').trim(),
-  };
-  if (!mail.subject || !mail.text) return { error: 'Please enter a subject and a message.' };
-  if (mail.subject.length > 300 || mail.text.length > 20000) return { error: 'This message is too long. Please shorten it.' };
-  for (const [key, value] of Object.entries({ cc, bcc })) {
-    mail[key] = String(value || '').split(/[,;]/).map(a => a.trim()).filter(Boolean);
-    if (mail[key].length > 10) return { error: `Please enter at most 10 ${key.toUpperCase()} addresses.` };
-    const invalid = mail[key].find(a => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a));
-    if (invalid) return { error: `"${invalid}" is not a valid ${key.toUpperCase()} email address.` };
-  }
-  return mail;
-}
-
 // 402 body for a reseller whose wallet can't pay for an enquiry
 const walletErrorBody = (reason, wallet, { enquiry_price, min_initial_recharge }) => ({
   error: reason === 'not_activated'
@@ -235,14 +220,13 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
     }
 
     const { message } = req.body;
-    const mail = message ? readBuyerMail({ ...message, cc, bcc }) : null;
+    const mail = message ? readComposedMail({ ...message, cc, bcc }) : null;
     if (mail?.error) return res.status(400).json({ error: mail.error });
 
     // Get the buyer profile
     const buyerProfile = await sql`
-      SELECT b.id, b.email as buyer_email, u.username as buyer_name
+      SELECT b.id, b.email as buyer_email
       FROM buyers b
-      JOIN users u ON b.user_id = u.id
       WHERE b.user_id = ${req.user.id}
     `;
     if (buyerProfile.length === 0) {
@@ -291,7 +275,7 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
         `;
         for (const seller of sellers) {
           const to = [seller.email, message.includeSecondary === false ? null : seller.secondary_email].filter(Boolean);
-          await sendBuyerMessageToSeller({ ...mail, to, buyerEmail });
+          await sendBuyerMessageToSeller({ ...mail, to, buyerEmail, parties: `${buyerName(buyer_id)} to ${sellerName(seller.id)}` });
         }
         emailSent = sellers.length > 0;
       } catch (mailErr) {
@@ -318,17 +302,19 @@ router.post('/inquiries/message', authenticateToken, async (req, res) => {
     if (!Number.isInteger(itemId) || itemId <= 0 || !['inquiry', 'search'].includes(item_type)) {
       return res.status(400).json({ error: 'Invalid item.' });
     }
-    const mail = readBuyerMail(req.body);
+    const mail = readComposedMail(req.body);
     if (mail.error) return res.status(400).json({ error: mail.error });
 
     // Only items in the buyer's own list can be mailed about
     const [seller] = item_type === 'inquiry'
       ? await sql`
-          SELECT pr.email, pr.secondary_email, pr.frozen_at, b.email AS buyer_email
+          SELECT pr.email, pr.secondary_email, pr.frozen_at, b.email AS buyer_email,
+                 b.id AS buyer_id, pr.id AS provider_id
           FROM inquiries i JOIN buyers b ON b.id = i.buyer_id JOIN providers pr ON pr.id = i.provider_id
           WHERE i.id = ${itemId} AND b.user_id = ${req.user.id}`
       : await sql`
-          SELECT pr.email, pr.secondary_email, pr.frozen_at, b.email AS buyer_email
+          SELECT pr.email, pr.secondary_email, pr.frozen_at, b.email AS buyer_email,
+                 b.id AS buyer_id, pr.id AS provider_id, p.id AS product_id
           FROM buyer_searches s JOIN buyers b ON b.id = s.buyer_id
           JOIN products p ON p.id = s.product_id JOIN providers pr ON pr.id = p.provider_id
           WHERE s.id = ${itemId} AND b.user_id = ${req.user.id}`;
@@ -344,11 +330,20 @@ router.post('/inquiries/message', authenticateToken, async (req, res) => {
     try {
       await sendBuyerMessageToSeller({
         ...mail, to: [seller.email, seller.secondary_email].filter(Boolean), buyerEmail: seller.buyer_email,
+        parties: `${buyerName(seller.buyer_id)} to ${sellerName(seller.provider_id)}`,
       });
     } catch (mailErr) {
       console.error('Seller message failed:', mailErr.message);
       await refundEnquiry(req.user, charge);
       return res.status(502).json({ error: 'The email could not be sent. Please try again later.' });
+    }
+    // The seller answers from Incoming Inquiries, so a first mail has to be listed there
+    if (item_type === 'search') {
+      await sql`
+        INSERT INTO inquiries (buyer_id, provider_id, product_id, destination_location, broadcast_id, cc, bcc)
+        VALUES (${seller.buyer_id}, ${seller.provider_id}, ${seller.product_id}, 'Not specified', ${crypto.randomUUID()},
+                ${mail.cc.join(', ') || null}, ${mail.bcc.join(', ') || null})
+      `.catch(err => console.error('Registering the mailed inquiry failed:', err.message));
     }
     res.json({ message: 'Email sent.', ...(charge && { charged: charge.amount, walletBalance: charge.balance }) });
   } catch (error) {
@@ -432,23 +427,20 @@ async function prepareBulkEnquiryContext(req) {
   }
 
   const buyerProfile = await sql`
-    SELECT b.id, b.email AS buyer_email, u.username AS buyer_name
+    SELECT b.id, b.email AS buyer_email
     FROM buyers b
-    JOIN users u ON b.user_id = u.id
     WHERE b.user_id = ${req.user.id}
   `;
   if (buyerProfile.length === 0) {
     return { status: 403, body: { error: 'Only registered buyers can send bulk enquiries.' } };
   }
-  const { id: buyer_id, buyer_email: buyerEmail, buyer_name: buyerName } = buyerProfile[0];
+  const { id: buyer_id, buyer_email: buyerEmail } = buyerProfile[0];
 
   const productRows = await sql`
-    SELECT p.*, pr.id AS vendor_id, pr.company_name AS vendor_company_name,
-           pr.email AS vendor_email, pr.secondary_email AS vendor_secondary_email, pr.frozen_at AS vendor_frozen_at,
-           u.username AS vendor_username
+    SELECT p.*, pr.id AS vendor_id,
+           pr.email AS vendor_email, pr.secondary_email AS vendor_secondary_email, pr.frozen_at AS vendor_frozen_at
     FROM products p
     JOIN providers pr ON pr.id = p.provider_id
-    JOIN users u ON u.id = pr.user_id
     WHERE p.id = ANY(${uniqueProductIds})
     ORDER BY pr.id ASC, p.id ASC
   `;
@@ -472,7 +464,7 @@ async function prepareBulkEnquiryContext(req) {
     if (!vendorGroups.has(row.vendor_id)) {
       vendorGroups.set(row.vendor_id, {
         provider_id: row.vendor_id,
-        company_name: row.vendor_company_name || row.vendor_username || 'Vendor',
+        company_name: sellerName(row.vendor_id),
         vendor_email: row.vendor_email,
         vendor_secondary_email: row.vendor_secondary_email,
         products: [],
@@ -494,7 +486,6 @@ async function prepareBulkEnquiryContext(req) {
   return {
     buyer_id,
     buyerEmail,
-    buyerName,
     productRows,
     vendorGroups,
     cleanDestination,
@@ -722,6 +713,8 @@ router.post('/bulk-inquiries', authenticateToken, async (req, res) => {
         await sendBulkInquiryEmail({
           vendorName: group.company_name,
           vendorEmail: recipients,
+          buyerEmail: ctx.buyerEmail,
+          parties: `${buyerName(buyer_id)} to ${group.company_name}`,
           products: effectiveProducts,
           deliveryPort: finalDestination,
           deliveryRequirements: finalDeliveryRequirements,
@@ -816,7 +809,7 @@ router.post('/searches', authenticateToken, async (req, res) => {
   }
 });
 
-// ─── GET /inquiries — Get recent buyer inquiries & searches (within 1 week limit) ───
+// ─── GET /inquiries — Get recent buyer inquiries & searches (within the retention period) ───
 router.get('/inquiries', authenticateToken, async (req, res) => {
   try {
     const buyerProfile = await sql`SELECT id FROM buyers WHERE user_id = ${req.user.id}`;
@@ -825,9 +818,9 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
     }
     const buyer_id = buyerProfile[0].id;
 
-    // Automatically purge records older than 1 week (7 days)
-    await sql`DELETE FROM inquiries WHERE created_at < NOW() - INTERVAL '7 days'`;
-    await sql`DELETE FROM buyer_searches WHERE created_at < NOW() - INTERVAL '7 days'`;
+    // Automatically purge records older than the retention period
+    await sql`DELETE FROM inquiries WHERE created_at < NOW() - make_interval(days => ${INQUIRY_RETENTION_DAYS})`;
+    await sql`DELETE FROM buyer_searches WHERE created_at < NOW() - make_interval(days => ${INQUIRY_RETENTION_DAYS})`;
 
     // 1. Fetch Sent Inquiries
     const inquiries = await sql`
@@ -853,13 +846,12 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
         p.location as product_location,
         p.price as product_price,
         pr.id as provider_id,
-        pr.company_name,
         pr.email as provider_email, pr.secondary_email as provider_secondary_email
       FROM inquiries i
       LEFT JOIN products p ON i.product_id = p.id
       JOIN providers pr ON i.provider_id = pr.id
       WHERE i.buyer_id = ${buyer_id}
-        AND i.created_at >= NOW() - INTERVAL '7 days'
+        AND i.created_at >= NOW() - make_interval(days => ${INQUIRY_RETENTION_DAYS})
       ORDER BY i.created_at DESC
     `;
 
@@ -884,13 +876,12 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
         p.location as product_location,
         p.price as product_price,
         pr.id as provider_id,
-        pr.company_name,
         pr.email as provider_email, pr.secondary_email as provider_secondary_email
       FROM buyer_searches s
       JOIN products p ON s.product_id = p.id
       JOIN providers pr ON p.provider_id = pr.id
       WHERE s.buyer_id = ${buyer_id}
-        AND s.created_at >= NOW() - INTERVAL '7 days'
+        AND s.created_at >= NOW() - make_interval(days => ${INQUIRY_RETENTION_DAYS})
         AND s.product_id NOT IN (
           SELECT product_id FROM inquiries WHERE buyer_id = ${buyer_id} AND product_id IS NOT NULL
         )
@@ -902,7 +893,7 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
 
-    res.json(combined.map(maskSellerEmails));
+    res.json(combined.map(row => ({ ...maskSeller(row), buyer_name: buyerName(buyer_id) })));
   } catch (error) {
     console.error('Inquiries/Recents fetch error:', error);
     res.status(500).json({ error: 'Internal server error while fetching recents.' });
@@ -1245,7 +1236,7 @@ router.get('/ships/:shipId/market-availability', authenticateToken, async (req, 
 
     // Fetch all market products from approved providers with stock > 0
     const marketProducts = await sql`
-      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, pr.phone as provider_phone
+      SELECT p.*
       FROM products p
       JOIN providers pr ON p.provider_id = pr.id
       WHERE pr.frozen_at IS NULL

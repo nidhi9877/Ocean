@@ -103,7 +103,7 @@ router.get('/all-buyers', ...guard, async (req, res) => {
 router.get('/inquiries', ...guard, async (req, res) => {
   try {
     const inquiries = await sql`
-      SELECT i.id, i.status, i.target_price, i.destination_location, i.vessel_name, i.created_at,
+      SELECT i.id, i.status, i.target_price, i.destination_location, i.vessel_name, i.created_at, i.buyer_id, i.provider_id,
              pr.product_name, pr.part_number, pr.brand,
              p.company_name AS seller_company,
              ub.username AS buyer_username, b.country AS buyer_country

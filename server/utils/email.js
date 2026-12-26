@@ -38,7 +38,7 @@ async function sendMail(options) {
   }
   try {
     const info = await smtpTransport.sendMail(mailOptions);
-    return { data: { id: info.messageId }, error: null };
+    return { data: { id: info.messageId, rejected: info.rejected || [] }, error: null };
   } catch (err) {
     const detail = [err.code, err.responseCode, err.message].filter(Boolean).join(' ');
     console.error(`SMTP send to ${mailOptions.to} via ${process.env.SMTP_HOST}:${process.env.SMTP_PORT || 465} failed: ${detail}`);
@@ -55,14 +55,31 @@ async function sendMail(options) {
 const splitAddresses = (value) => (Array.isArray(value) ? value : String(value || '').split(/[,;]/))
   .map(a => String(a).trim()).filter(Boolean);
 
-// Mail from a buyer to a seller. Everyone on a mail can read its To line, so Cc/Bcc recipients
-// get their own copy instead of seeing the seller's address.
-async function sendMailToSeller({ cc, bcc, ...mailOptions }) {
-  const result = await sendMail(mailOptions);
+// ─── Buyer / seller conversations ───────────────────────────────────────────────
+// Every enquiry, follow-up and reply is one mail from ENQUIRY_FROM, so both parties and the
+// archive mailbox hold the same copy and nobody can alter it afterwards. The login in SMTP_USER
+// must be allowed to send as this address.
+const ENQUIRY_FROM = process.env.ENQUIRY_EMAIL_FROM || 'MarineStockHub <hunt@marinestockhub.com>';
+const ENQUIRY_ARCHIVE = process.env.ENQUIRY_ARCHIVE_EMAIL || 'response@marinestockhub.com';
+
+// from / to: addresses of the writing and the receiving party. Both go in Bcc, so neither
+// ever sees the other's address.
+async function sendConversationMail({ from, to, cc, bcc, ...content }) {
+  const receivers = splitAddresses(to);
+  const parties = [...receivers, ...splitAddresses(from)];
+  const seen = new Set();
+  const unique = (list) => list.filter(a => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
+  const visible = unique([ENQUIRY_ARCHIVE, ...splitAddresses(cc)]);
+  const hidden = unique([...parties, ...splitAddresses(bcc)]);
+
+  const result = await sendMail({
+    ...content, from: ENQUIRY_FROM, to: ENQUIRY_FROM, cc: visible, bcc: hidden,
+  });
   if (result.error) return result;
-  for (const address of new Set([...splitAddresses(cc), ...splitAddresses(bcc)])) {
-    const copy = await sendMail({ ...mailOptions, to: address });
-    if (copy.error) console.error('Enquiry copy failed:', copy.error.message);
+  // The mail server accepts a mail when any recipient is valid, so check the receiving party itself
+  const rejected = (result.data?.rejected || []).map(a => String(a).toLowerCase());
+  if (receivers.every(a => rejected.includes(a.toLowerCase()))) {
+    return { data: null, error: { message: 'The recipient address was rejected' } };
   }
   return result;
 }
@@ -347,7 +364,7 @@ export function getDefaultBulkMailParts({ vendorName, productCount, mailRef }) {
   const defaultIntro = `We would like to request your formal quotation, current stock availability, and earliest delivery lead time for the following ${productCount} marine spare part(s) / equipment:`;
   const defaultClosing = `Kindly provide your formal quotation specifying unit price, total price, delivery schedule, packing/forwarding charges (if applicable), and payment terms.${mailRef ? ` Please quote Reference No. #${mailRef} in all future correspondence.` : ''}`;
   const defaultSubject = `Request for Quotation${mailRef ? ` [Ref #${mailRef}]` : ''} — ${productCount} Item${productCount > 1 ? 's' : ''} | MarineStockHub`;
-  const defaultGreeting = `Dear ${vendorName} Team,`;
+  const defaultGreeting = `Dear ${vendorName},`;
   const defaultSignature = `MarineStockHub Procurement Desk\nMarineStockHub Maritime Marketplace`;
   return { defaultIntro, defaultClosing, defaultSubject, defaultGreeting, defaultSignature, greeting: defaultGreeting };
 }
@@ -440,9 +457,8 @@ export function buildBulkInquiryDraft({
     textItems,
     divider,
     '',
-    `DELIVERY & VESSEL DETAILS`,
+    `DELIVERY DETAILS`,
     divider,
-    `  - Vessel Name             : ${deliveryRequirements?.vessel_name || 'N/A'}`,
     `  - Destination Port        : ${deliveryPort || 'N/A'}`,
     `  - Expected Arrival (ETA)  : ${deliveryRequirements?.eta || 'N/A'}`,
     `  - Expected Departure (ETD): ${deliveryRequirements?.etd || 'N/A'}`,
@@ -460,9 +476,32 @@ export function buildBulkInquiryDraft({
   return { subject, text, defaultIntro, defaultClosing, defaultGreeting, defaultSignature };
 }
 
+// Item table of enquiry and quotation mails; quotations add the seller's unit cost
+function itemsTable(items, { withCost = false } = {}) {
+  const th = (label, align = 'left') => `<th align="${align}" style="padding:9px 10px;border:1px solid #062856;background-color:#062856;font-size:12px;font-weight:700;color:#ffffff;">${label}</th>`;
+  // The label is only shown on phones, where the table is stacked
+  const td = (label, value, style = '') => `<td style="padding:10px;border:1px solid #dbe3ec;font-size:13px;color:#334155;vertical-align:top;${style}"><span class="msh-label" style="display:none;mso-hide:all;font-weight:600;color:#475569;">${label}: </span>${escapeHtml(value)}</td>`;
+  const rows = items.map((p, idx) => `
+    <tr${idx % 2 ? ' style="background-color:#f5f8fb;"' : ''}>
+      ${td('Item', idx + 1, 'text-align:center;')}
+      ${td('Part / Product', p.product_name || p.category || 'Product', 'font-weight:700;color:#0f172a;')}
+      ${td('Equipment', p.category || 'N/A')}
+      ${td('Brand / Model', [p.brand || 'N/A', p.model_number].filter(Boolean).join(' / '))}
+      ${td('Part No.', p.part_number || 'N/A')}
+      ${td('Condition', p.equipment_condition || 'New')}
+      ${td('Stock', String(p.quantity ?? '').trim() || '0', 'text-align:center;font-weight:700;')}${withCost ? `
+      ${td('Unit Cost', p.unit_cost || 'To be confirmed', 'font-weight:700;color:#0f172a;')}` : ''}
+    </tr>`).join('');
+  return `<table class="msh-items" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        <tr class="msh-head">${th('#', 'center')}${th('Part / Product')}${th('Equipment')}${th('Brand / Model')}${th('Part No.')}${th('Condition')}${th('Stock', 'center')}${withCost ? th('Unit Cost') : ''}</tr>
+        ${rows}
+    </table>`;
+}
+
 // Builds the formal corporate HTML email body for one vendor (reused for both preview and send)
 export function buildBulkInquiryEmailHTML({
   vendorName,
+  parties,
   products,
   deliveryPort,
   deliveryRequirements,
@@ -504,7 +543,7 @@ export function buildBulkInquiryEmailHTML({
   const layout = (content) => emailLayout({
     title: subject,
     preheader: `${productCount} item${productCount === 1 ? '' : 's'} · ${deliveryPort || 'Port to be confirmed'} · ETA ${deliveryRequirements?.eta || 'N/A'}`,
-    band: { title: 'Request for Quotation', lines: [mailRef && `Ref #${mailRef}`, formattedDate] },
+    band: { title: 'Request for Quotation', lines: [mailRef && `Ref #${mailRef}`, parties, formattedDate] },
     content,
     footerNote: 'This Request for Quotation was sent through MarineStockHub.',
     width: 720,
@@ -514,33 +553,15 @@ export function buildBulkInquiryEmailHTML({
     return layout(`<div style="font-size:14px;line-height:1.7;word-break:break-word;">${textToHtml(String(customText).trim())}</div>`);
   }
 
-  const th = (label, align = 'left') => `<th align="${align}" style="padding:9px 10px;border:1px solid #062856;background-color:#062856;font-size:12px;font-weight:700;color:#ffffff;">${label}</th>`;
-  // The label is only shown on phones, where the table is stacked
-  const td = (label, value, style = '') => `<td style="padding:10px;border:1px solid #dbe3ec;font-size:13px;color:#334155;vertical-align:top;${style}"><span class="msh-label" style="display:none;mso-hide:all;font-weight:600;color:#475569;">${label}: </span>${escapeHtml(value)}</td>`;
-  const productRowsHtml = products.map((p, idx) => `
-    <tr${idx % 2 ? ' style="background-color:#f5f8fb;"' : ''}>
-      ${td('Item', idx + 1, 'text-align:center;')}
-      ${td('Part / Product', p.product_name || p.category || 'Product', 'font-weight:700;color:#0f172a;')}
-      ${td('Equipment', p.category || 'N/A')}
-      ${td('Brand / Model', [p.brand || 'N/A', p.model_number].filter(Boolean).join(' / '))}
-      ${td('Part No.', p.part_number || 'N/A')}
-      ${td('Condition', p.equipment_condition || 'New')}
-      ${td('Stock', String(p.quantity ?? '').trim() || '0', 'text-align:center;font-weight:700;')}
-    </tr>`).join('');
-
   const paragraph = (html, style = '') => `<p style="margin:0 0 14px 0;${style}">${html}</p>`;
   return layout(`
     ${paragraph(escapeHtml(greetingText), 'font-weight:600;')}
     ${paragraph('Greetings from MarineStockHub.')}
     ${paragraph(textToHtml(introText))}
     ${sectionTitle('Itemized Requirement')}
-    <table class="msh-items" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
-        <tr class="msh-head">${th('#', 'center')}${th('Part / Product')}${th('Equipment')}${th('Brand / Model')}${th('Part No.')}${th('Condition')}${th('Stock', 'center')}</tr>
-        ${productRowsHtml}
-    </table>
-    ${sectionTitle('Delivery & Vessel Details')}
+    ${itemsTable(products)}
+    ${sectionTitle('Delivery Details')}
     ${detailsTable([
-      ['Vessel Name', deliveryRequirements?.vessel_name || 'N/A'],
       ['Destination Port', deliveryPort || 'N/A'],
       ['Expected Arrival (ETA)', deliveryRequirements?.eta || 'N/A'],
       ['Expected Departure (ETD)', deliveryRequirements?.etd || 'N/A'],
@@ -556,7 +577,9 @@ export function buildBulkInquiryEmailHTML({
 // Combines all selected products belonging to the same vendor into a single HTML + text email.
 export async function sendBulkInquiryEmail({
   vendorName,
+  parties,
   vendorEmail,
+  buyerEmail,
   products,
   deliveryPort,
   deliveryRequirements,
@@ -589,6 +612,7 @@ export async function sendBulkInquiryEmail({
 
   const html = buildBulkInquiryEmailHTML({
     vendorName,
+    parties,
     products,
     deliveryPort,
     deliveryRequirements,
@@ -602,18 +626,9 @@ export async function sendBulkInquiryEmail({
     customText,
   });
 
-  const mailOptions = {
-    from: SYSTEM_FROM,
-    to: vendorEmail,
-    subject,
-    html,
-    text,
-  };
-
-  if (cc) mailOptions.cc = cc;
-  if (bcc) mailOptions.bcc = bcc;
-
-  const { data, error } = await sendMailToSeller(mailOptions);
+  const { data, error } = await sendConversationMail({
+    from: buyerEmail, to: vendorEmail, cc, bcc, subject, html, text,
+  });
   if (error) {
     console.error(`Bulk inquiry email error for ${vendorEmail}:`, error);
     throw new Error(`Email delivery failed: ${error.message}`);
@@ -624,25 +639,70 @@ export async function sendBulkInquiryEmail({
 }
 
 
-// ─── Enquiry or follow-up as written by the buyer ───────────────────────────────
-// Sent by us so the buyer never needs the seller's address; replies go to the buyer.
-export async function sendBuyerMessageToSeller({ to, buyerEmail, cc, bcc, subject, text }) {
-  const { data, error } = await sendMailToSeller({
-    from: SYSTEM_FROM,
+// ─── Message as written by one party ────────────────────────────────────────────
+// Both parties are in Bcc, so answers are sent from the site. `parties` ("Buyer #1 to Seller #2")
+// tells the archive copy, which has neither address, who the mail is between.
+async function sendPartyMessage({ parties, from, to, cc, bcc, subject, text, title, footerNote }) {
+  const { data, error } = await sendConversationMail({
+    from,
     to,
-    ...(buyerEmail && { replyTo: buyerEmail }),
     cc,
     bcc,
     subject,
     text,
-    html: emailLayout({
-      title: subject,
-      preheader: text,
-      band: { title: 'Message from a buyer' },
-      content: messageToHtml(text),
-      footerNote: buyerEmail ? 'Reply to this email to answer the buyer directly.' : '',
-    }),
+    html: emailLayout({ title: subject, preheader: text, band: { title, lines: [parties] }, content: messageToHtml(text), footerNote }),
   });
+  if (error) throw new Error(`Email delivery failed: ${error.message}`);
+  return data;
+}
+
+const BUYER_ANSWER_NOTE = 'Buyers: to answer, sign in to MarineStockHub and use "Follow up mail" in My Recents.';
+
+// Enquiry or follow-up from a buyer
+export const sendBuyerMessageToSeller = ({ buyerEmail, ...mail }) => sendPartyMessage({
+  ...mail,
+  from: buyerEmail,
+  title: 'Message from a buyer',
+  footerNote: 'Sellers: to answer, sign in to MarineStockHub and open Incoming Inquiries.',
+});
+
+// Follow-up from a seller
+export const sendSellerMessageToBuyer = ({ sellerEmail, ...mail }) => sendPartyMessage({
+  ...mail,
+  from: sellerEmail,
+  title: 'Message from a seller',
+  footerNote: BUYER_ANSWER_NOTE,
+});
+
+
+// ─── Quotation from a seller, for a bulk (with mailRef) or single-product enquiry ──
+// Sent by us so the item table keeps its layout (compose links only carry plain text).
+export async function sendQuotationEmail({ to, sellerEmail, cc, bcc, subject, intro, closing, items, mailRef, parties }) {
+  const paragraph = (text) => `<p style="margin:0 0 14px 0;">${textToHtml(text)}</p>`;
+  const html = emailLayout({
+    title: subject,
+    preheader: `Quotation for ${items.length} item${items.length === 1 ? '' : 's'}`,
+    band: { title: 'Quotation', lines: [mailRef && `Ref #${mailRef}`, parties, new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })] },
+    content: `
+    ${intro ? paragraph(intro) : ''}
+    ${sectionTitle('Itemized Quotation')}
+    ${itemsTable(items, { withCost: true })}
+    ${closing ? `<div style="padding-top:18px;">${paragraph(closing)}</div>` : ''}`,
+    footerNote: BUYER_ANSWER_NOTE,
+    width: 720,
+  });
+  const text = [
+    intro,
+    ['ITEMIZED QUOTATION', ...items.map((p, idx) => [
+      `${idx + 1}. ${p.product_name || p.category || 'Product'}`,
+      `   Brand / Model: ${[p.brand, p.model_number].filter(Boolean).join(' / ') || 'N/A'}`,
+      `   Part No.: ${p.part_number || 'N/A'}`,
+      `   Unit Cost: ${p.unit_cost || 'To be confirmed'}`,
+    ].join('\n'))].join('\n'),
+    closing,
+  ].filter(Boolean).join('\n\n');
+
+  const { data, error } = await sendConversationMail({ from: sellerEmail, to, cc, bcc, subject, html, text });
   if (error) throw new Error(`Email delivery failed: ${error.message}`);
   return data;
 }

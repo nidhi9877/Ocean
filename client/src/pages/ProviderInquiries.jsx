@@ -4,48 +4,9 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import { Link } from 'react-router-dom';
-import { groupInquiries, bulkQuoteParts, buildBulkQuoteText } from '../utils/bulkInquiries';
+import { groupInquiries, quoteParts, sellerFollowUp } from '../utils/bulkInquiries';
 
 const API = '/api';
-
-const getEmailClientUrl = (clientType, to, subject, body, cc, bcc) => {
-  const encTo = encodeURIComponent(to);
-  const encSubject = encodeURIComponent(subject);
-  const encBody = encodeURIComponent(body);
-  const ccParam = cc ? encodeURIComponent(cc) : '';
-  const bccParam = bcc ? encodeURIComponent(bcc) : '';
-
-  switch (clientType) {
-    case 'gmail': {
-      let url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encTo}&su=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'yahoo': {
-      let url = `https://compose.mail.yahoo.com/?to=${encTo}&subj=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'outlook': {
-      let url = `https://outlook.live.com/mail/0/deeplink/compose?to=${encTo}&subject=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-    case 'mailto':
-    default: {
-      let url = `mailto:${to}?subject=${encSubject}&body=${encBody}`;
-      if (ccParam) url += `&cc=${ccParam}`;
-      if (bccParam) url += `&bcc=${bccParam}`;
-      return url;
-    }
-  }
-};
-
-// Longest compose link each client opens reliably; longer mails are copied for pasting instead
-const maxUrlLength = (clientType) => (clientType === 'mailto' ? 2000 : 7500);
 
 const itemCell = { padding: '6px 8px', border: '1px solid #cbd5e1', textAlign: 'left', verticalAlign: 'top' };
 
@@ -97,65 +58,59 @@ export default function ProviderInquiries() {
   const [loading, setLoading] = useState(true);
   const [showComposeModal, setShowComposeModal] = useState(false);
   const [selectedInquiry, setSelectedInquiry] = useState(null);
-  const [emailData, setEmailData] = useState({ cc: '', bcc: '', subject: '', body: '' });
+  const [emailData, setEmailData] = useState({ cc: '', bcc: '', subject: '', intro: '', closing: '', body: '' });
+  const [composeMode, setComposeMode] = useState('quotation'); // or 'followup'
   const [costs, setCosts] = useState({}); // unit cost typed per inquiry id (bulk quotation)
   const [showCc, setShowCc] = useState(false);
   const [showBcc, setShowBcc] = useState(false);
-  const [showSendDropdown, setShowSendDropdown] = useState(false);
+  const [sending, setSending] = useState(false);
 
-  const openComposeModal = (inquiry) => {
+  // A single-product inquiry is handled as one with a single item
+  const openComposeModal = (row, mode) => {
+    const inquiry = row.items ? row : { ...row, items: [row] };
     setSelectedInquiry(inquiry);
+    setComposeMode(mode);
     setCosts({});
-
-    if (inquiry.items) {
-      setShowCc(!!inquiry.cc);
-      setShowBcc(!!inquiry.bcc);
-      setEmailData({ cc: inquiry.cc || '', bcc: inquiry.bcc || '', ...bulkQuoteParts(inquiry) });
-      setShowComposeModal(true);
-      return;
-    }
-
-    const subject = `Regarding your inquiry for ${inquiry.product_name}`;
-    const body = `Dear ${inquiry.buyer_username},\n\nThank you for your inquiry regarding our product.\n\n--- INQUIRY DETAILS ---\nProduct: ${inquiry.product_name}\nPart Number: ${inquiry.part_number || 'N/A'}\nDestination: ${inquiry.destination_location}\n\n--- VESSEL DETAILS ---\nShip Name: ${inquiry.ship_name} (${inquiry.ship_type})\nIMO Number: ${inquiry.imo_number}\n\nWe would love to discuss this further. Please reply to this email so we can coordinate the details.\n\nBest regards,\nSeller Team`;
-    
     setShowCc(!!inquiry.cc);
-    setShowBcc(!!inquiry.bcc);
+    setShowBcc(false);
     setEmailData({
-      cc: inquiry.cc || '',
-      bcc: inquiry.bcc || '',
-      subject,
-      body
+      cc: inquiry.cc || '', bcc: '', intro: '', closing: '', body: '',
+      ...(mode === 'followup' ? sellerFollowUp(inquiry) : quoteParts(inquiry)),
     });
     setShowComposeModal(true);
   };
 
-  const handleSendEmail = (clientType) => {
-    if (!selectedInquiry) return;
-    const to = selectedInquiry.buyer_email || '';
-    const cc = emailData.cc ? emailData.cc.trim() : '';
-    const bcc = emailData.bcc ? emailData.bcc.trim() : '';
-    
-    const body = selectedInquiry.items ? buildBulkQuoteText(selectedInquiry, emailData, costs) : emailData.body;
-    let emailUrl = getEmailClientUrl(clientType, to, emailData.subject, body, cc, bcc);
-
-    if (emailUrl.length > maxUrlLength(clientType)) {
-      if (!navigator.clipboard) {
-        toast.error('This mail is too long to open in your mail app. Please shorten the text and try again.');
+  // Mailed by the server, so MarineStockHub keeps a copy and quotations keep their table layout
+  const handleSend = async () => {
+    if (!selectedInquiry || sending) return;
+    const { items } = selectedInquiry;
+    const isFollowUp = composeMode === 'followup';
+    if (!isFollowUp) {
+      const missing = items.filter(item => !costs[item.id]?.trim()).length;
+      if (missing === items.length) {
+        toast.error(`Please enter a unit cost${items.length === 1 ? '' : ' for at least one item'}.`);
         return;
       }
-      navigator.clipboard.writeText(body)
-        .then(() => toast.success('This quotation is too long to fill in automatically. It has been copied: paste it into the mail.', { duration: 10000 }))
-        .catch(() => toast.error('The quotation could not be copied. Please shorten the text and try again.'));
-      emailUrl = getEmailClientUrl(clientType, to, emailData.subject, '', cc, bcc);
+      if (missing > 0 && !window.confirm(`${missing} item${missing === 1 ? ' has' : 's have'} no unit cost and will show "To be confirmed". Send anyway?`)) return;
     }
-    
-    if (clientType === 'mailto') {
-      window.location.href = emailUrl;
-    } else {
-      window.open(emailUrl, '_blank', 'noreferrer');
+    setSending(true);
+    try {
+      await axios.post(`${API}/seller/inquiries/${isFollowUp ? 'message' : 'quotation'}`, {
+        inquiry_id: selectedInquiry.id,
+        subject: emailData.subject,
+        cc: emailData.cc,
+        bcc: emailData.bcc,
+        ...(isFollowUp
+          ? { body: emailData.body }
+          : { mail_ref: selectedInquiry.mail_ref, intro: emailData.intro, closing: emailData.closing, costs }),
+      }, { headers: { Authorization: `Bearer ${token}` } });
+      toast.success(`${isFollowUp ? 'Follow-up' : 'Quotation'} sent to ${selectedInquiry.buyer_name}.`);
+      setShowComposeModal(false);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'The email could not be sent. Please try again.');
+    } finally {
+      setSending(false);
     }
-    
-    setShowComposeModal(false);
   };
 
   useEffect(() => {
@@ -216,17 +171,14 @@ export default function ProviderInquiries() {
                   <div className="inquiry-details">
                     <div>
                       <div className="inquiry-section-label">Buyer Details</div>
-                      <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Username:</strong> {inquiry.buyer_username}</p>
-                      <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Phone:</strong> {inquiry.buyer_phone}</p>
-                      <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Ship:</strong> {inquiry.ship_name} ({inquiry.ship_type})</p>
-                      <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>IMO:</strong> {inquiry.imo_number}</p>
+                      <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Buyer:</strong> {inquiry.buyer_name}</p>
+                      <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Ship Type:</strong> {inquiry.ship_type || 'N/A'}</p>
                     </div>
                     <div>
                       <div className="inquiry-section-label">Request Details</div>
                       <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Destination:</strong> {inquiry.destination_location}</p>
                       {inquiry.items ? (
                         <>
-                          <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Vessel:</strong> {inquiry.vessel_name || 'N/A'}</p>
                           <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>ETA / ETD:</strong> {inquiry.eta || 'N/A'} / {inquiry.etd || 'N/A'}</p>
                           <p style={{ margin: '0.2rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}><strong>Min. Qty Required:</strong> {inquiry.required_quantity || 'N/A'}</p>
                         </>
@@ -241,11 +193,19 @@ export default function ProviderInquiries() {
                 <div className="inquiry-actions" style={{ minWidth: '160px' }}>
                   <button 
                     type="button"
-                    onClick={() => openComposeModal(inquiry)}
+                    onClick={() => openComposeModal(inquiry, 'quotation')}
                     className="btn btn-primary"
                     style={{ textAlign: 'center', cursor: 'pointer', border: 'none', display: 'block', width: '100%', padding: '0.55rem' }}
                   >
-                    Email Buyer<br/><span style={{ fontSize: '0.8em', opacity: 0.9 }}>{inquiry.buyer_email}</span>
+                    Send Quotation
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openComposeModal(inquiry, 'followup')}
+                    className="btn btn-secondary"
+                    style={{ textAlign: 'center', cursor: 'pointer', display: 'block', width: '100%', padding: '0.55rem', marginTop: '0.5rem' }}
+                  >
+                    Follow up mail
                   </button>
                 </div>
               </div>
@@ -262,9 +222,9 @@ export default function ProviderInquiries() {
             background: 'white', 
             borderRadius: '12px 12px 0 0', 
             boxShadow: '0 12px 32px rgba(0,0,0,0.15), 0 4px 8px rgba(0,0,0,0.1)', 
-            width: selectedInquiry.items ? 860 : 600, 
+            width: 860, 
             maxWidth: '94vw', 
-            height: selectedInquiry.items ? '660px' : '500px', 
+            height: '660px', 
             maxHeight: '92vh',
             display: 'flex', 
             flexDirection: 'column', 
@@ -314,7 +274,7 @@ export default function ProviderInquiries() {
                     background: 'transparent',
                     width: '100%'
                   }} 
-                  value={`${selectedInquiry.buyer_username} <${selectedInquiry.buyer_email}>`} 
+                  value={`${selectedInquiry.buyer_name} <${selectedInquiry.buyer_email}>`} 
                   disabled 
                 />
                 <div style={{ display: 'flex', gap: '8px', fontSize: '13px', color: '#5f6368', userSelect: 'none' }}>
@@ -425,8 +385,15 @@ export default function ProviderInquiries() {
                 />
               </div>
 
-              {/* Bulk quotation: opening text, items with a cost column, closing text */}
-              {selectedInquiry.items ? (
+              {composeMode === 'followup' ? (
+                <textarea
+                  aria-label="Message"
+                  value={emailData.body}
+                  onChange={e => setEmailData(prev => ({ ...prev, body: e.target.value }))}
+                  style={{ flex: 1, minHeight: '260px', border: 'none', outline: 'none', padding: '16px', resize: 'none', fontSize: '14px', fontFamily: 'Arial, sans-serif', lineHeight: 1.5, color: '#202124', background: '#fff' }}
+                />
+              ) : (
+                /* Quotation: opening text, items with a cost column, closing text */
                 <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   <textarea
                     rows={6}
@@ -448,27 +415,6 @@ export default function ProviderInquiries() {
                     style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px', resize: 'vertical', fontSize: '14px', fontFamily: 'Arial, sans-serif', lineHeight: 1.5, color: '#202124', background: '#fff' }}
                   />
                 </div>
-              ) : (
-              /* Message Body Field */
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '16px' }}>
-                <textarea 
-                  style={{ 
-                    width: '100%', 
-                    flex: 1, 
-                    border: 'none', 
-                    outline: 'none', 
-                    resize: 'none',
-                    fontSize: '14px', 
-                    fontFamily: 'Arial, sans-serif',
-                    lineHeight: '1.5',
-                    color: '#202124',
-                    background: '#fff'
-                  }} 
-                  placeholder="Say something..."
-                  value={emailData.body} 
-                  onChange={e => setEmailData(prev => ({ ...prev, body: e.target.value }))} 
-                />
-              </div>
               )}
 
             </div>
@@ -484,109 +430,14 @@ export default function ProviderInquiries() {
             }}>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ position: 'relative' }}>
-                  <div style={{ display: 'flex', borderRadius: '24px', overflow: 'hidden', background: '#0b57d0' }}>
-                    <button 
-                      onClick={() => setShowSendDropdown(!showSendDropdown)}
-                      style={{ 
-                        background: 'none',
-                        border: 'none',
-                        color: '#fff',
-                        padding: '10px 24px',
-                        fontSize: '14px',
-                        fontWeight: '500',
-                        cursor: 'pointer',
-                        transition: 'background 0.2s',
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#084bb8'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                    >
-                      Send Options
-                    </button>
-                    <div style={{ width: '1px', background: 'rgba(255,255,255,0.2)' }}></div>
-                    <button 
-                      onClick={() => setShowSendDropdown(!showSendDropdown)}
-                      style={{ 
-                        background: 'none',
-                        border: 'none',
-                        color: '#fff',
-                        padding: '10px 12px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#084bb8'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                    >
-                      <span style={{ fontSize: '10px' }}>▼</span>
-                    </button>
-                  </div>
-
-                  {showSendDropdown && (
-                    <>
-                      <div 
-                        style={{ position: 'fixed', inset: 0, zIndex: 1005 }} 
-                        onClick={() => setShowSendDropdown(false)} 
-                      />
-                      <div style={{
-                        position: 'absolute',
-                        bottom: '100%',
-                        left: 0,
-                        marginBottom: '8px',
-                        background: 'white',
-                        border: '1px solid #ccc',
-                        borderRadius: '8px',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-                        width: '240px',
-                        zIndex: 1010,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        overflow: 'hidden',
-                      }}>
-                        <div style={{ padding: '8px 12px', fontSize: '12px', color: '#666', borderBottom: '1px solid #eee', fontWeight: 'bold' }}>
-                          Select Email Client
-                        </div>
-                        {[
-                          { id: 'gmail', name: 'Google Mail (Gmail)', desc: 'Open in Gmail web' },
-                          { id: 'yahoo', name: 'Yahoo Mail', desc: 'Open in Yahoo Mail web' },
-                          { id: 'outlook', name: 'Outlook Web', desc: 'Open in Outlook web' },
-                          { id: 'mailto', name: 'Default Mail App', desc: 'Use system default client' }
-                        ].map(client => (
-                          <button
-                            key={client.id}
-                            onClick={() => {
-                              setShowSendDropdown(false);
-                              handleSendEmail(client.id);
-                            }}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              textAlign: 'left',
-                              padding: '10px 16px',
-                              fontSize: '14px',
-                              color: '#333',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '10px',
-                              width: '100%',
-                              transition: 'background 0.15s'
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.background = '#f2f2f2'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                          >
-                            
-                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                              <span style={{ fontWeight: '500' }}>{client.name}</span>
-                              <span style={{ fontSize: '11px', color: '#888' }}>{client.desc}</span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={handleSend}
+                  disabled={sending}
+                  style={{ background: '#0b57d0', border: 'none', borderRadius: '24px', color: '#fff', padding: '10px 24px', fontSize: '14px', fontWeight: '500', cursor: sending ? 'default' : 'pointer', opacity: sending ? 0.7 : 1 }}
+                >
+                  {sending ? 'Sending…' : composeMode === 'followup' ? 'Send' : 'Send Quotation'}
+                </button>
 
                 {/* Toolbar icons matching Gmail */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#444746' }}>

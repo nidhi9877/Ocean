@@ -72,7 +72,7 @@ export function DataTable({ rows, columns, searchKeys, statusOptions, statusKey 
     const q = query.trim().toLowerCase();
     let out = rows.filter(r =>
       (status === 'all' || r[statusKey] === status) &&
-      (!q || searchKeys.some(k => String(r[k] ?? '').toLowerCase().includes(q)))
+      (!q || searchKeys.some(k => String((typeof k === 'function' ? k(r) : r[k]) ?? '').toLowerCase().includes(q)))
     );
     const col = columns.find(c => c.key === sort.key);
     const val = (r) => col?.sortValue ? col.sortValue(r) : r[sort.key];

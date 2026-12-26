@@ -4,8 +4,9 @@ import { authenticateToken, optionalAuth } from '../middleware/auth.js';
 import { validateCompanyEmail } from '../utils/emailValidator.js';
 import jwt from 'jsonwebtoken';
 import { getFreezeStatus, getSellerStockStatus } from '../utils/sellerActivity.js';
-import { sendUnfreezeRequestAlert } from '../utils/email.js';
-import { maskSellerEmails } from '../utils/maskEmail.js';
+import { sendUnfreezeRequestAlert, sendQuotationEmail, sendSellerMessageToBuyer } from '../utils/email.js';
+import { readComposedMail } from '../utils/composedMail.js';
+import { maskEmail, maskSeller, sellerName, buyerName } from '../utils/maskEmail.js';
 import { SUGGEST_FIELDS, rankSuggestions } from '../utils/suggestions.js';
 
 const router = Router();
@@ -337,16 +338,21 @@ router.get('/profile', authenticateToken, async (req, res) => {
 });
 
 // The stock list is open to visitors, so only what the marketplace table shows leaves the
-// server. Signed-in buyers also get the seller's identity, with the email addresses masked:
-// enquiries are mailed by the server.
+// server. Signed-in buyers and resellers also get the seller's number and
+// masked email addresses, never who the seller is: enquiries are mailed by the server.
 const PUBLIC_PRODUCT_FIELDS = [
   'id', 'provider_id', 'product_name', 'category', 'part_category', 'brand', 'model_number', 'part_number',
   'location', 'quantity', 'service_type', 'payment_mode', 'equipment_condition', 'warranty',
   'created_at', 'updated_at', 'last_updated', 'relevance_score',
 ];
-const productsFor = (user, products) => user?.role === 'buyer'
-  ? products.map(maskSellerEmails)
-  : products.map(p => Object.fromEntries(PUBLIC_PRODUCT_FIELDS.filter(f => f in p).map(f => [f, p[f]])));
+const publicProduct = (p) => Object.fromEntries(PUBLIC_PRODUCT_FIELDS.filter(f => f in p).map(f => [f, p[f]]));
+const productsFor = (user, products) => {
+  if (user?.role === 'buyer') return products.map(maskSeller);
+  if (user?.role === 'reseller') {
+    return products.map(p => maskSeller({ ...publicProduct(p), provider_email: p.provider_email, provider_secondary_email: p.provider_secondary_email }));
+  }
+  return products.map(publicProduct);
+};
 
 // Fuzzy search products (typo-tolerant, like Elasticsearch)
 router.get('/products/search', optionalAuth, async (req, res) => {
@@ -366,7 +372,7 @@ router.get('/products/search', optionalAuth, async (req, res) => {
     // Fuzzy search using pg_trgm similarity across multiple fields
     // Results are ranked by the best similarity score across all searched fields
     const products = await sql`
-      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode,
+      SELECT p.*, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode,
              GREATEST(p.updated_at, pr.inventory_verified_at) AS last_updated,
              GREATEST(
                COALESCE(similarity(LOWER(p.product_name), ${searchTerm}), 0),
@@ -418,11 +424,10 @@ router.get('/products/search', optionalAuth, async (req, res) => {
 router.get('/products', optionalAuth, async (req, res) => {
   try {
     const products = await sql`
-      SELECT p.*, pr.company_name, pr.contact_person, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode, u.username as provider_username,
+      SELECT p.*, pr.email as provider_email, pr.secondary_email as provider_secondary_email, COALESCE(p.payment_mode, pr.payment_mode) AS payment_mode,
              GREATEST(p.updated_at, pr.inventory_verified_at) AS last_updated
       FROM products p
       JOIN providers pr ON p.provider_id = pr.id
-      JOIN users u ON pr.user_id = u.id
       WHERE pr.frozen_at IS NULL
       ORDER BY p.created_at DESC
     `;
@@ -450,20 +455,91 @@ router.get('/inquiries', authenticateToken, async (req, res) => {
     const inquiries = await sql`
       SELECT i.*, 
              p.product_name, p.part_number, p.category, p.brand, p.model_number, p.equipment_condition, p.quantity,
-             b.ship_name, b.imo_number, b.ship_type, b.email as buyer_email, b.phone as buyer_phone,
-             u.username as buyer_username
+             b.ship_type, b.email as buyer_email
       FROM inquiries i
       LEFT JOIN products p ON i.product_id = p.id
       JOIN buyers b ON i.buyer_id = b.id
-      JOIN users u ON b.user_id = u.id
       WHERE i.provider_id = ${providerId}
       ORDER BY i.created_at DESC
     `;
 
-    res.json(inquiries);
+    // Who the buyer is, which vessel it is for and the buyer's Bcc list are private to the buyer
+    res.json(inquiries.map(({ bcc, vessel_name, ...i }) => ({
+      ...i, buyer_name: buyerName(i.buyer_id), buyer_email: maskEmail(i.buyer_email),
+    })));
   } catch (error) {
     console.error('Inquiries fetch error:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Mail the seller's quotation to the buyer, for a bulk enquiry (mail_ref) or a single one (inquiry_id)
+router.post('/inquiries/quotation', authenticateToken, async (req, res) => {
+  try {
+    const mailRef = String(req.body.mail_ref || '').trim();
+    const inquiryId = mailRef ? null : Number(req.body.inquiry_id);
+    if (!mailRef && !(Number.isInteger(inquiryId) && inquiryId > 0)) return res.status(400).json({ error: 'Invalid inquiry.' });
+    const intro = String(req.body.intro || '').trim();
+    const closing = String(req.body.closing || '').trim();
+    const mail = readComposedMail({ ...req.body, body: `${intro}\n${closing}` });
+    if (mail.error) return res.status(400).json({ error: mail.error });
+
+    // Only enquiries sent to this seller; items and recipient come from the database
+    const rows = await sql`
+      SELECT i.id, i.item_details, p.product_name, p.part_number, p.category, p.brand, p.model_number,
+             p.equipment_condition, p.quantity, i.buyer_id, i.provider_id, b.email AS buyer_email, pr.email AS seller_email
+      FROM inquiries i
+      JOIN providers pr ON pr.id = i.provider_id
+      JOIN buyers b ON b.id = i.buyer_id
+      LEFT JOIN products p ON p.id = i.product_id
+      WHERE (i.mail_ref = ${mailRef || null}::text OR i.id = ${inquiryId}::int) AND pr.user_id = ${req.user.id}
+      ORDER BY i.id
+    `;
+    if (rows.length === 0) return res.status(404).json({ error: 'This inquiry is no longer available.' });
+
+    const items = rows.map(({ item_details, ...row }) => ({
+      ...row, ...item_details, unit_cost: String(req.body.costs?.[row.id] ?? '').trim().slice(0, 100),
+    }));
+    if (!items.some(i => i.unit_cost)) return res.status(400).json({ error: 'Please enter a unit cost for at least one item.' });
+
+    try {
+      await sendQuotationEmail({ to: rows[0].buyer_email, sellerEmail: rows[0].seller_email, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, intro, closing, items, mailRef, parties: `${sellerName(rows[0].provider_id)} to ${buyerName(rows[0].buyer_id)}` });
+    } catch (mailErr) {
+      console.error('Quotation email failed:', mailErr.message);
+      return res.status(502).json({ error: 'The quotation could not be sent. Please try again later.' });
+    }
+    res.json({ message: 'Quotation sent.' });
+  } catch (error) {
+    console.error('Quotation error:', error);
+    res.status(500).json({ error: 'Internal server error while sending the quotation.' });
+  }
+});
+
+// Mail a follow-up written by the seller to the buyer of one of the seller's inquiries
+router.post('/inquiries/message', authenticateToken, async (req, res) => {
+  try {
+    const inquiryId = Number(req.body.inquiry_id);
+    if (!Number.isInteger(inquiryId) || inquiryId <= 0) return res.status(400).json({ error: 'Invalid inquiry.' });
+    const mail = readComposedMail(req.body);
+    if (mail.error) return res.status(400).json({ error: mail.error });
+
+    const [inquiry] = await sql`
+      SELECT i.buyer_id, i.provider_id, b.email AS buyer_email, pr.email AS seller_email
+      FROM inquiries i JOIN providers pr ON pr.id = i.provider_id JOIN buyers b ON b.id = i.buyer_id
+      WHERE i.id = ${inquiryId} AND pr.user_id = ${req.user.id}
+    `;
+    if (!inquiry) return res.status(404).json({ error: 'This inquiry is no longer available.' });
+
+    try {
+      await sendSellerMessageToBuyer({ ...mail, to: inquiry.buyer_email, sellerEmail: inquiry.seller_email, parties: `${sellerName(inquiry.provider_id)} to ${buyerName(inquiry.buyer_id)}` });
+    } catch (mailErr) {
+      console.error('Seller follow-up failed:', mailErr.message);
+      return res.status(502).json({ error: 'The email could not be sent. Please try again later.' });
+    }
+    res.json({ message: 'Email sent.' });
+  } catch (error) {
+    console.error('Seller follow-up error:', error);
+    res.status(500).json({ error: 'Internal server error while sending the email.' });
   }
 });
 

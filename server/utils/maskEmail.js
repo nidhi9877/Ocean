@@ -1,19 +1,18 @@
-// Buyers and resellers never get a seller's real address, only this masked form.
-// The domain is masked too, since a company domain alone identifies the mailbox.
-// sales@acme.co.in -> s****@a****.in
-export function maskEmail(email) {
-  const value = String(email || '').trim();
-  if (!value) return null;
-  const at = value.lastIndexOf('@');
-  if (at < 1) return '****';
-  const domain = value.slice(at + 1);
-  const dot = domain.lastIndexOf('.');
-  return `${value[0]}****@${domain[0] || ''}****${dot > 0 ? domain.slice(dot) : ''}`;
-}
+// Buyers and sellers never get each other's address. The mask is the same for every address:
+// in a small industry even a first letter, a length or a domain ending gives the company away.
+const HIDDEN = '••••••••';
+export const maskEmail = (email) => (String(email || '').trim() ? HIDDEN : null);
 
 // Same row with the seller addresses masked
-export const maskSellerEmails = (row) => ({
+// The parties only know each other by these numbers: providers.id and buyers.id, which the admin
+// and management tables show next to the real names.
+export const sellerName = (providerId) => `Seller #${providerId}`;
+export const buyerName = (buyerId) => `Buyer #${buyerId}`;
+
+// A row with seller details as a buyer may see it
+export const maskSeller = ({ contact_person, provider_username, ...row }) => ({
   ...row,
+  company_name: sellerName(row.provider_id),
   provider_email: maskEmail(row.provider_email),
   provider_secondary_email: maskEmail(row.provider_secondary_email),
 });

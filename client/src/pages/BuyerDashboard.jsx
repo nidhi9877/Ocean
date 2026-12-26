@@ -1291,7 +1291,7 @@ export default function BuyerDashboard() {
       `Date: ${issuedDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}`,
       ...(draft.mailRef ? [`Enquiry Reference No.: #${draft.mailRef}`] : []),
       '',
-      draft.customGreeting || `Dear ${draft.company_name} Team,`,
+      draft.customGreeting || `Dear ${draft.company_name},`,
       '',
       `Greetings from MarineStockHub.`,
       '',
@@ -1302,9 +1302,8 @@ export default function BuyerDashboard() {
       textItems,
       divider,
       '',
-      `DELIVERY & VESSEL DETAILS`,
+      `DELIVERY DETAILS`,
       divider,
-      `  - Vessel Name             : ${dd.vessel_name || 'N/A'}`,
       `  - Destination Port        : ${dd.destination_location || 'N/A'}`,
       `  - Expected Arrival (ETA)  : ${dd.eta || 'N/A'}`,
       `  - Expected Departure (ETD): ${dd.etd || 'N/A'}`,
@@ -1429,10 +1428,10 @@ export default function BuyerDashboard() {
       return;
     }
     setSelectedProduct(product);
-    const sellerName = product.provider_username || product.company_name || 'Seller';
+    const sellerName = product.company_name || 'Seller';
     const productName = product.product_name || product.category || 'N/A';
     const subject = `Purchase Inquiry: ${productName} — MarineStockHub Marketplace`;
-    const body = `Dear ${sellerName} Team,\n\nI am interested in purchasing the following listed product:\n\n- Product: ${productName}\n- Brand: ${product.brand || 'N/A'}\n- Model: ${product.model_number || 'N/A'}\n- Part Number: ${product.part_number || 'N/A'}\n\nDelivery Details:\n- Destination Port: ${inquiryMeta.destination.trim()}\n- ETA: ${inquiryMeta.eta.trim()}\n- ETD: ${inquiryMeta.etd ? inquiryMeta.etd.trim() : 'N/A'}\n- Vessel Name: ${inquiryMeta.vesselName ? inquiryMeta.vesselName.trim() : 'N/A'}\n- Minimum Quantity Required: ${filters.minQty}\n\nPlease let me know if you can fulfill this request and provide a price quote.\n\nBest regards,\nMarineStockHub Procurement Desk`;
+    const body = `Dear ${sellerName},\n\nI am interested in purchasing the following listed product:\n\n- Product: ${productName}\n- Brand: ${product.brand || 'N/A'}\n- Model: ${product.model_number || 'N/A'}\n- Part Number: ${product.part_number || 'N/A'}\n\nDelivery Details:\n- Destination Port: ${inquiryMeta.destination.trim()}\n- ETA: ${inquiryMeta.eta.trim()}\n- ETD: ${inquiryMeta.etd ? inquiryMeta.etd.trim() : 'N/A'}\n- Minimum Quantity Required: ${filters.minQty}\n\nPlease let me know if you can fulfill this request and provide a price quote.\n\nBest regards,\nMarineStockHub Procurement Desk`;
     
     setShowCc(false);
     setShowBcc(false);
@@ -1825,7 +1824,7 @@ export default function BuyerDashboard() {
               <input type="date" className="form-input" value={inquiryMeta.etd} onChange={e=>setInquiryMeta(m=>({...m,etd:e.target.value}))}/>
             </div>
             <div>
-              <label className="form-label">Vessel Name <span style={{ fontSize:'0.8rem', color:'var(--text-muted)', fontWeight:'normal' }}>(Optional)</span></label>
+              <label className="form-label">Vessel Name <span style={{ fontSize:'0.8rem', color:'var(--text-muted)', fontWeight:'normal' }}>(Optional, not shown to sellers)</span></label>
               <input className="form-input" placeholder="e.g., MV Ocean Star" value={inquiryMeta.vesselName} onChange={e=>setInquiryMeta(m=>({...m,vesselName:e.target.value}))} />
             </div>
           </div>
@@ -2663,7 +2662,7 @@ export default function BuyerDashboard() {
               {selectedProduct.provider_secondary_email && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 16px', borderBottom: '1px solid #f2f2f2', fontSize: '13px', color: '#5f6368', cursor: 'pointer' }}>
                   <input type="checkbox" checked={includeSecondary} onChange={e => setIncludeSecondary(e.target.checked)} />
-                  Also send to secondary email ({selectedProduct.provider_secondary_email})
+                  Also send to the seller's secondary email
                 </label>
               )}
 
@@ -2938,7 +2937,7 @@ export default function BuyerDashboard() {
                           onChange={e => updateBulkDraft(draft.provider_id, { includeSecondary: e.target.checked })}
                           disabled={sendingBulk}
                         />
-                        Also send to secondary email ({draft.provider_secondary_email})
+                        Also send to the seller's secondary email
                       </label>
                     )}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -3022,7 +3021,7 @@ export default function BuyerDashboard() {
                           <input
                             type="text"
                             className="form-input"
-                            value={draft.customGreeting ?? `Dear ${draft.company_name} Team,`}
+                            value={draft.customGreeting ?? `Dear ${draft.company_name},`}
                             onChange={e => updateBulkDraft(draft.provider_id, { customGreeting: e.target.value })}
                             disabled={sendingBulk}
                             aria-label="Mail Greeting"
@@ -3147,24 +3146,10 @@ export default function BuyerDashboard() {
                         </div>
 
                         <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#0f2942', textTransform: 'uppercase', letterSpacing: '0.7px', marginBottom: '0.4rem' }}>
-                          2. Delivery &amp; Vessel Details (Editable)
+                          2. Delivery Details (Editable)
                         </div>
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', marginBottom: '1rem' }}>
                           <tbody>
-                            <tr>
-                              <td style={{ padding: '0.4rem 0.7rem', border: '1px solid #cbd5e1', background: '#f8fafc', fontWeight: 600, color: '#475569', width: 190 }}>Vessel Name</td>
-                              <td style={{ padding: '0.3rem 0.5rem', border: '1px solid #cbd5e1' }}>
-                                <input
-                                  type="text"
-                                  className="form-input"
-                                  placeholder="Optional vessel name"
-                                  value={draft.deliveryDetails?.vessel_name ?? ''}
-                                  onChange={e => updateBulkDraftDelivery(draft.provider_id, 'vessel_name', e.target.value)}
-                                  disabled={sendingBulk}
-                                  style={{ width: '100%', padding: '0.3rem 0.5rem', fontSize: '0.82rem' }}
-                                />
-                              </td>
-                            </tr>
                             <tr>
                               <td style={{ padding: '0.4rem 0.7rem', border: '1px solid #cbd5e1', background: '#f8fafc', fontWeight: 600, color: '#475569' }}>Destination Port</td>
                               <td style={{ padding: '0.3rem 0.5rem', border: '1px solid #cbd5e1' }}>

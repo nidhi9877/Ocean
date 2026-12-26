@@ -119,6 +119,7 @@ export default function AdminDashboard() {
 
   // ─── Column definitions ────────────────────────────────────────────────────────
   const buyerColumns = [
+    { key: 'id', label: 'ID', render: b => <span className="mg-mono">Buyer #{b.id}</span>, sortValue: b => b.id, csv: b => `Buyer #${b.id}` },
     { key: 'username', label: 'Buyer', render: b => <div><div className="mg-strong">@{b.username}</div><div className="mg-sub">{b.email}</div></div>, csv: b => b.username },
     { key: 'email', label: 'Email', render: b => b.email },
     { key: 'phone', label: 'Phone', sortable: false },
@@ -135,6 +136,7 @@ export default function AdminDashboard() {
   ];
 
   const sellerColumns = [
+    { key: 'id', label: 'ID', render: s => <span className="mg-mono">Seller #{s.id}</span>, sortValue: s => s.id, csv: s => `Seller #${s.id}` },
     { key: 'company_name', label: 'Company', render: s => <div><div className="mg-strong">{s.company_name}</div><div className="mg-sub">@{s.username}</div></div> },
     { key: 'contact_person', label: 'Contact', render: s => <div><div>{s.contact_person}</div><div className="mg-sub">{s.email}</div>{s.secondary_email && <div className="mg-sub">{s.secondary_email}</div>}</div>, csv: s => `${s.contact_person} <${s.email}>${s.secondary_email ? `, <${s.secondary_email}>` : ''}` },
     { key: 'phone', label: 'Phone', sortable: false },
@@ -163,8 +165,8 @@ export default function AdminDashboard() {
   const inquiryColumns = [
     { key: 'id', label: 'ID', render: i => <span className="mg-mono">#{i.id}</span>, sortValue: i => i.id },
     { key: 'product_name', label: 'Product', render: i => <div><div className="mg-strong">{i.product_name || 'Product removed'}</div><div className="mg-sub">{[i.category, i.part_number].filter(Boolean).join(' · ') || '—'}</div></div> },
-    { key: 'buyer_username', label: 'Buyer', render: i => <div><div>{i.buyer_username ? `@${i.buyer_username}` : '—'}</div><div className="mg-sub">{i.buyer_email}</div></div> },
-    { key: 'vendor_company', label: 'Seller', render: i => <div><div>{i.vendor_company || '—'}</div><div className="mg-sub">{i.vendor_email}</div></div> },
+    { key: 'buyer_username', label: 'Buyer', render: i => <div><div>{i.buyer_username ? `@${i.buyer_username}` : '—'}</div><div className="mg-sub">Buyer #{i.buyer_id} · {i.buyer_email}</div></div> },
+    { key: 'vendor_company', label: 'Seller', render: i => <div><div>{i.vendor_company || '—'}</div><div className="mg-sub">Seller #{i.provider_id} · {i.vendor_email}</div></div> },
     { key: 'target_price', label: 'Target price', align: 'right', render: i => i.target_price ? `$${fmtNum(Number(i.target_price))}` : '—', sortValue: i => Number(i.target_price) || 0 },
     { key: 'destination_location', label: 'Destination', render: i => i.destination_location || '—' },
     { key: 'vessel_name', label: 'Vessel', render: i => i.vessel_name || '—' },
@@ -505,12 +507,12 @@ export default function AdminDashboard() {
           </div>
 
           {section === 'buyers' && (
-            <DataTable rows={buyers} columns={buyerColumns} searchKeys={['username', 'email', 'phone', 'country', 'imo_number', 'ship_name']}
+            <DataTable rows={buyers} columns={buyerColumns} searchKeys={[b => `Buyer #${b.id}`, 'username', 'email', 'phone', 'country', 'imo_number', 'ship_name']}
               statusOptions={['approved', 'pending', 'rejected']} onRowClick={(r) => setDrawer({ kind: 'buyer', id: r.id })} exportName="buyers-full" />
           )}
 
           {section === 'sellers' && (
-            <DataTable rows={sellers} columns={sellerColumns} searchKeys={['company_name', 'username', 'contact_person', 'email', 'secondary_email', 'phone', 'country', 'city', 'address']}
+            <DataTable rows={sellers} columns={sellerColumns} searchKeys={[s => `Seller #${s.id}`, 'company_name', 'username', 'contact_person', 'email', 'secondary_email', 'phone', 'country', 'city', 'address']}
               statusOptions={['approved', 'pending', 'rejected']} onRowClick={(r) => setDrawer({ kind: 'seller', id: r.id })} exportName="sellers-full" />
           )}
 
@@ -522,7 +524,7 @@ export default function AdminDashboard() {
           )}
 
           {section === 'inquiries' && (
-            <DataTable rows={inquiries} columns={inquiryColumns} searchKeys={['id', 'product_name', 'part_number', 'category', 'buyer_username', 'buyer_email', 'vendor_company', 'vendor_email', 'destination_location', 'vessel_name']}
+            <DataTable rows={inquiries} columns={inquiryColumns} searchKeys={[i => `Buyer #${i.buyer_id}`, i => `Seller #${i.provider_id}`, 'id', 'product_name', 'part_number', 'category', 'buyer_username', 'buyer_email', 'vendor_company', 'vendor_email', 'destination_location', 'vessel_name']}
               statusOptions={['pending', 'accepted', 'rejected']} exportName="inquiries-full" emptyText="No inquiries yet." />
           )}
 
