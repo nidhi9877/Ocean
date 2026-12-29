@@ -10,6 +10,7 @@ import WishlistModal from '../components/WishlistModal';
 import MarineNewsTicker from '../components/MarineNewsTicker';
 import EnquiryGateModal from '../components/EnquiryGateModal';
 import RequestStockModal, { requestKey } from '../components/RequestStockModal';
+import { joinedMatch } from '../utils/joinedMatch';
 import { saveEnquiryDraft, takeEnquiryDraft, saveRequestDraft, takeRequestDraft } from '../utils/enquiryDraft';
 
 const API = '/api';
@@ -86,7 +87,7 @@ const matchesSearch = (query, ...textSources) => {
   const terms = rawQuery.split(/\s+/).filter(Boolean);
   if (!terms.length) return true;
   const combined = textSources.filter(Boolean).map(s => String(s)).join(' ');
-  return terms.every(term => termMatchesText(term, combined));
+  return terms.every(term => termMatchesText(term, combined) || textSources.some(s => joinedMatch(term, s)));
 };
 
 // ── Matches a ship's specifications or a reseller's wish list against the stock ──
@@ -1395,7 +1396,7 @@ export default function BuyerDashboard() {
       const charged = inquiryRes.data?.charged;
       if (isReseller) walletRef.current?.refresh();
 
-      const chargedText = charged ? ` ₹${charged} deducted from your wallet (balance ₹${inquiryRes.data.walletBalance}).` : '';
+      const chargedText = `${inquiryRes.data?.mailRef ? ` Reference No. #${inquiryRes.data.mailRef}.` : ''}${charged ? ` ₹${charged} deducted from your wallet (balance ₹${inquiryRes.data.walletBalance}).` : ''}`;
       if (inquiryRes.data?.emailSent) {
         toast.success(`Inquiry sent to ${selectedProduct.company_name}!${chargedText}`, { duration: 6000 });
       } else {
@@ -2078,6 +2079,27 @@ export default function BuyerDashboard() {
                 /* Columns that are reorderable (everything except Select, Seller ID & Action) */
                 const isDraggableHeader = (h) => columnOrder.includes(h);
 
+                // A ship or wish list item without a matching listing: each value sits under its own
+                // heading, whatever order the columns are in
+                const renderSpecCell = (h, sc, label, color, background, action) => {
+                  switch (h) {
+                    case 'Equipment':
+                      return <td key={h} style={{ fontWeight:'600' }}>{sc.spec.equipment || '-'}</td>;
+                    case 'Manufacturer':
+                      return <td key={h} style={{ color:'var(--text-secondary)' }}>{sc.spec.manufacturer || '-'}</td>;
+                    case 'Model':
+                      return <td key={h} style={{ color:'var(--text-secondary)' }}>{sc.spec.model || '-'}</td>;
+                    case 'Category':
+                      return <td key={h}><span className="buyer-tag" title={sc.reason} style={{ background, color }}>{label}</span></td>;
+                    case 'QTY':
+                      return <td key={h} style={{ textAlign:'center', fontWeight:'bold', color }}>{sc.incompatibleCount}</td>;
+                    case 'Action':
+                      return <td key={h} className="buyer-action-col">{action}</td>;
+                    default:
+                      return <td key={h} style={{ color:'var(--text-muted)', textAlign: h === 'Select' ? 'center' : undefined }}>—</td>;
+                  }
+                };
+
                 return (
                   <>
                     <div style={{ overflowX:'auto', width:'100%' }}>
@@ -2222,10 +2244,7 @@ export default function BuyerDashboard() {
                     );
                   })}
 
-                  {/* Incompatible spec rows (amber) — appended at bottom, filtered by query.
-                      These rows use colSpan and are intentionally NOT reordered so the
-                      "Different Specs" badge + "Explore Compatible Options" button always
-                      render predictably regardless of the user's column order. */}
+                  {/* Different-spec rows (amber) — appended at bottom, filtered by query */}
                   {specsFilterActive && savedSpecs.length > 0 && specClassification
                     .filter(sc => {
                       if (sc.status !== 'incompatible') return false;
@@ -2235,26 +2254,9 @@ export default function BuyerDashboard() {
                       return true;
                     })
                     .map((sc, i) => (
-                      <tr key={`incompat-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(245,158,11,0.25)', background:'rgba(245,158,11,0.08)' }}>
-                        <td style={{ textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
-                        {isSearchActive && (
-                          <td><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
-                        )}
-                        <td style={{ fontWeight:'600' }}>{sc.spec.equipment}</td>
-                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.manufacturer || '-'}</td>
-                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.model || '-'}</td>
-                        <td colSpan={2}>
-                          <span style={{
-                            display:'inline-flex', alignItems:'center', gap:'0.3rem',
-                            padding:'0.2rem 0.6rem', borderRadius:'1rem', fontSize:'0.72rem', fontWeight:'600',
-                            background:'rgba(245,158,11,0.15)', color:'#d97706'
-                          }}>
-                            Different Specs
-                          </span>
-                        </td>
-                        <td style={{ color:'var(--text-muted)' }}>—</td>
-                        <td style={{ fontWeight:'bold', color:'#d97706' }}>{sc.incompatibleCount}</td>
-                        <td colSpan={7}>
+                      <tr key={`incompat-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(245,158,11,0.25)', background:'#fef7eb' }}>
+                        {tableHeaders.map(h => renderSpecCell(h, sc, 'Different Specs', '#d97706', 'rgba(245,158,11,0.15)', (
+                          <div style={{ display:'flex', flexDirection:'column', gap:'0.4rem', alignItems:'flex-start' }}>
                           <button
                             className="btn btn-primary"
                             onClick={() => {
@@ -2274,15 +2276,16 @@ export default function BuyerDashboard() {
                           >
                             Explore Compatible Options
                           </button>
-                            <button type="button" className="btn request-stock-btn" style={{ marginLeft:'0.5rem' }} disabled={requestedKeys.has(requestKey(specRequest(sc.spec)))} onClick={() => openStockRequest(specRequest(sc.spec))}>
+                            <button type="button" className="btn request-stock-btn" disabled={requestedKeys.has(requestKey(specRequest(sc.spec)))} onClick={() => openStockRequest(specRequest(sc.spec))}>
                               {requestedKeys.has(requestKey(specRequest(sc.spec))) ? 'Requested' : 'Request Exact Item'}
                             </button>
-                        </td>
+                          </div>
+                        )))}
                       </tr>
                     ))
                   }
 
-                  {/* Not available spec rows (red) — same colSpan approach as above */}
+                  {/* Not available spec rows (red) */}
                   {specsFilterActive && savedSpecs.length > 0 && specClassification
                     .filter(sc => {
                       if (sc.status !== 'not_available') return false;
@@ -2292,35 +2295,12 @@ export default function BuyerDashboard() {
                       return true;
                     })
                     .map((sc, i) => (
-                      <tr key={`unavail-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(239,68,68,0.25)', background:'rgba(239,68,68,0.08)' }}>
-                        <td style={{ textAlign:'center' }}><span style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>—</span></td>
-                        {isSearchActive && (
-                          <td><span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontStyle:'italic' }}>—</span></td>
-                        )}
-                        <td style={{ fontWeight:'600' }}>{sc.spec.equipment}</td>
-                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.manufacturer || '-'}</td>
-                        <td style={{ color:'var(--text-secondary)' }}>{sc.spec.model || '-'}</td>
-                        <td colSpan={2}>
-                          <span style={{
-                            display:'inline-flex', alignItems:'center', gap:'0.3rem',
-                            padding:'0.2rem 0.6rem', borderRadius:'1rem', fontSize:'0.72rem', fontWeight:'600',
-                            background:'rgba(239,68,68,0.15)', color:'#dc2626'
-                          }}>
-                            Not Available
-                          </span>
-                        </td>
-                        <td style={{ color:'var(--text-muted)' }}>—</td>
-                        <td style={{ fontWeight:'bold', color:'#dc2626' }}>0</td>
-                        <td colSpan={7}>
-                          <div style={{ display:'flex', alignItems:'center', gap:'0.6rem', flexWrap:'nowrap' }}>
-                            <button type="button" className="btn request-stock-btn" disabled={requestedKeys.has(requestKey(specRequest(sc.spec)))} onClick={() => openStockRequest(specRequest(sc.spec))}>
-                              {requestedKeys.has(requestKey(specRequest(sc.spec))) ? 'Requested' : 'Request Stock'}
-                            </button>
-                            <span style={{ fontSize:'0.78rem', color:'#dc2626', fontStyle:'italic', lineHeight:'1.3' }}>
-                              {sc.reason || 'Equipment is not available in MarineStockHub Marketplace'}
-                            </span>
-                          </div>
-                        </td>
+                      <tr key={`unavail-${sc.spec.id || i}`} style={{ borderBottom:'1px solid rgba(239,68,68,0.25)', background:'#fef0f0' }}>
+                        {tableHeaders.map(h => renderSpecCell(h, sc, 'Not Available', '#dc2626', 'rgba(239,68,68,0.15)', (
+                          <button type="button" className="btn request-stock-btn" disabled={requestedKeys.has(requestKey(specRequest(sc.spec)))} onClick={() => openStockRequest(specRequest(sc.spec))}>
+                            {requestedKeys.has(requestKey(specRequest(sc.spec))) ? 'Requested' : 'Request Stock'}
+                          </button>
+                        )))}
                       </tr>
                     ))
                   }

@@ -50,10 +50,10 @@ export default function BuyerInquiries() {
     if (isSent) {
       const subject = item.items
         ? `Follow-up on Bulk Inquiry [Ref #${item.mail_ref}]: ${item.items.length} Item${item.items.length === 1 ? '' : 's'}`
-        : `Follow-up on Inquiry for ${item.product_name}`;
+        : `Follow-up on Inquiry${item.mail_ref ? ` [Ref #${item.mail_ref}]` : ''} for ${item.product_name}`;
       const products = item.items
         ? `Reference No.: #${item.mail_ref}\n${item.items.map((p, idx) => `${idx + 1}. ${p.product_name || p.category || 'Product'} (Part Number: ${p.part_number || 'N/A'})`).join('\n')}`
-        : `Product: ${item.product_name}\nPart Number: ${item.part_number || 'N/A'}`;
+        : `${item.mail_ref ? `Reference No.: #${item.mail_ref}\n` : ''}Product: ${item.product_name}\nPart Number: ${item.part_number || 'N/A'}`;
       const body = `Hello ${item.company_name},\n\nI am writing to follow up on my inquiry.\n\n--- REQUEST DETAILS ---\n${products}\nRequired Destination: ${item.destination_location || 'N/A'}${item.eta ? `\nETA: ${item.eta}` : ''}\n\nPlease let me know what further information or documentation is required from my side to finalize this booking.\n\nBest regards,\n${item.buyer_name || 'Marine Market Buyer'}`;
       
       setShowCc(!!item.cc);
@@ -95,7 +95,7 @@ export default function BuyerInquiries() {
         cc: emailData.cc,
         bcc: emailData.bcc,
       }, { headers: { Authorization: `Bearer ${token}` } });
-      toast.success(`Email sent to ${selectedInquiry.company_name}.${res.data?.charged ? ` ₹${res.data.charged} deducted from your wallet (balance ₹${res.data.walletBalance}).` : ''}`);
+      toast.success(`Email sent to ${selectedInquiry.company_name}.${res.data?.mailRef ? ` Reference No. #${res.data.mailRef}.` : ''}${res.data?.charged ? ` ₹${res.data.charged} deducted from your wallet (balance ₹${res.data.walletBalance}).` : ''}`);
       setShowComposeModal(false);
     } catch (err) {
       toast.error(err.response?.data?.error || 'The email could not be sent. Please try again.');
@@ -156,7 +156,7 @@ export default function BuyerInquiries() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
                       <h3 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)', fontFamily: "'Outfit', sans-serif" }}>{item.items ? `Bulk Inquiry: ${item.items.length} item${item.items.length === 1 ? '' : 's'}` : item.product_name}</h3>
                       <span style={{ fontSize: '0.82rem', fontFamily: 'monospace', color: 'var(--text-secondary)', background: 'rgba(37,99,235,0.06)', padding: '0.15rem 0.4rem', borderRadius: '4px', border: '1px solid rgba(37,99,235,0.1)' }}>
-                        {item.items ? `Ref #${item.mail_ref}` : `Part #: ${item.part_number || 'N/A'}`}
+                        {item.items ? `Ref #${item.mail_ref}` : `${item.mail_ref ? `Ref #${item.mail_ref} · ` : ''}Part #: ${item.part_number || 'N/A'}`}
                       </span>
                       <span style={{
                         fontSize: '0.78rem',

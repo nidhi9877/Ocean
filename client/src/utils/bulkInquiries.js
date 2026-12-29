@@ -4,12 +4,13 @@ export const INQUIRY_RETENTION_DAYS = 30;
 // Bulk enquiries: one enquiry per mail reference, for the buyer's recents and the seller's quotation.
 
 // Rows sharing a mail_ref came from one bulk mail and become a single inquiry with an items list.
+// Single enquiries have a mail_ref too, but no item_details.
 // Other inquiries are returned unchanged; the order of the list is kept.
 export function groupInquiries(rows) {
   const groups = new Map();
   const result = [];
   for (const row of rows) {
-    if (!row.mail_ref) {
+    if (!row.mail_ref || !row.item_details) {
       result.push(row);
       continue;
     }

@@ -524,14 +524,14 @@ router.post('/inquiries/message', authenticateToken, async (req, res) => {
     if (mail.error) return res.status(400).json({ error: mail.error });
 
     const [inquiry] = await sql`
-      SELECT i.buyer_id, i.provider_id, b.email AS buyer_email, pr.email AS seller_email
+      SELECT i.buyer_id, i.provider_id, i.mail_ref, b.email AS buyer_email, pr.email AS seller_email
       FROM inquiries i JOIN providers pr ON pr.id = i.provider_id JOIN buyers b ON b.id = i.buyer_id
       WHERE i.id = ${inquiryId} AND pr.user_id = ${req.user.id}
     `;
     if (!inquiry) return res.status(404).json({ error: 'This inquiry is no longer available.' });
 
     try {
-      await sendSellerMessageToBuyer({ ...mail, to: inquiry.buyer_email, sellerEmail: inquiry.seller_email, parties: `${sellerName(inquiry.provider_id)} to ${buyerName(inquiry.buyer_id)}` });
+      await sendSellerMessageToBuyer({ ...mail, to: inquiry.buyer_email, sellerEmail: inquiry.seller_email, mailRef: inquiry.mail_ref, parties: `${sellerName(inquiry.provider_id)} to ${buyerName(inquiry.buyer_id)}` });
     } catch (mailErr) {
       console.error('Seller follow-up failed:', mailErr.message);
       return res.status(502).json({ error: 'The email could not be sent. Please try again later.' });

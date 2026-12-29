@@ -26,6 +26,10 @@ function CoveragePill({ listings, ships }) {
   return <span className="mg-pill mg-pill-approved">Covered</span>;
 }
 
+// Stored usernames can contain stray spaces that nobody can see, so spacing and capitals are ignored
+// here; the account itself is picked by its id.
+const plainName = (name) => String(name || '').trim().replace(/^@/, '').replace(/\s+/g, ' ').toLowerCase();
+
 // Permanently deletes a buyer/seller login and all of its data. The admin must type the
 // username to confirm. Returns true when the account was deleted.
 async function deleteAccount({ userId, username, authH }) {
@@ -33,7 +37,7 @@ async function deleteAccount({ userId, username, authH }) {
     `Permanently delete @${username}?\n\nThis removes the login, profile, listings, fleet, parts, inquiries, searches and sessions. It cannot be undone.\n\nType the username to confirm:`
   );
   if (typed === null) return false;
-  if (typed.trim().replace(/^@/, '') !== username) {
+  if (plainName(typed) !== plainName(username)) {
     toast.error('Username did not match — nothing was deleted.');
     return false;
   }
@@ -42,6 +46,11 @@ async function deleteAccount({ userId, username, authH }) {
     toast.success(res.data?.message || 'Account deleted.');
     return true;
   } catch (err) {
+    // Already deleted, e.g. from another tab: the list on screen is just out of date
+    if (err.response?.status === 404 && err.response.data?.error === 'Account not found') {
+      toast.success('This account was already deleted.');
+      return true;
+    }
     toast.error(err.response?.data?.error || 'Failed to delete account.');
     return false;
   }
@@ -115,6 +124,14 @@ export default function AdminDashboard() {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
+  // Taken off the screen at once: the refresh loads ten lists and keeps the old ones if any of them fails
+  const accountDeleted = (userId) => {
+    setUsers(list => list.filter(u => u.id !== userId));
+    setBuyers(list => list.filter(b => b.user_id !== userId));
+    setSellers(list => list.filter(s => s.user_id !== userId));
+    fetchAll(true);
+  };
+
   const pendingCount = pendingSellers.length + pendingBuyers.length;
 
   // ─── Column definitions ────────────────────────────────────────────────────────
@@ -187,7 +204,7 @@ export default function AdminDashboard() {
     { key: 'created_at', label: 'Created', render: u => fmtDate(u.created_at), sortValue: u => new Date(u.created_at).getTime(), csv: u => fmtDate(u.created_at) },
     { key: 'actions', label: '', sortable: false, csv: false, render: u => canDelete(u.role) ? (
       <button className="mg-btn mg-btn-danger" style={{ padding: '0.25rem 0.6rem', fontSize: '0.8rem' }}
-        onClick={async (e) => { e.stopPropagation(); if (await deleteAccount({ userId: u.id, username: u.username, authH })) fetchAll(true); }}>
+        onClick={async (e) => { e.stopPropagation(); if (await deleteAccount({ userId: u.id, username: u.username, authH })) accountDeleted(u.id); }}>
         Delete
       </button>
     ) : null },
@@ -555,7 +572,7 @@ export default function AdminDashboard() {
           authH={authH}
           onClose={() => setDrawer(null)}
           onChanged={() => fetchAll(true)}
-          onDeleted={() => { setDrawer(null); fetchAll(true); }}
+          onDeleted={(userId) => { setDrawer(null); accountDeleted(userId); }}
         />
       )}
     </div>
@@ -605,7 +622,7 @@ function AdminDetailDrawer({ kind, id, authH, onClose, onChanged, onDeleted }) {
     setBusy(true);
     const deleted = await deleteAccount({ userId: p.user_id, username: p.username, authH });
     setBusy(false);
-    if (deleted) onDeleted();
+    if (deleted) onDeleted(p.user_id);
   };
 
   const p = data?.profile;

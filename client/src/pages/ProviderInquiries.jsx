@@ -161,7 +161,7 @@ export default function ProviderInquiries() {
                 <div style={{ flex: 1, minWidth: '300px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
                     <h3 style={{ margin: 0, color: 'var(--text-primary)', fontFamily: "'Outfit', sans-serif" }}>{inquiry.items ? `Bulk Inquiry: ${inquiry.items.length} item${inquiry.items.length === 1 ? '' : 's'}` : inquiry.product_name}</h3>
-                    {inquiry.items && (
+                    {inquiry.mail_ref && (
                       <span style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: 'var(--text-secondary)' }}>Ref #{inquiry.mail_ref}</span>
                     )}
                   </div>

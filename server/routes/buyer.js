@@ -2,6 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { sql } from '../db.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { joinedMatch } from '../utils/joinedMatch.js';
 import { sendBuyerMessageToSeller, sendBulkInquiryEmail, buildBulkInquiryDraft, buildBulkInquiryEmailHTML, sendStockRequestAlert } from '../utils/email.js';
 import { maskEmail, maskSeller, sellerName, buyerName } from '../utils/maskEmail.js';
 import { INQUIRY_RETENTION_DAYS } from '../utils/retention.js';
@@ -251,12 +252,14 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
     const { charge, error: walletError } = await chargeEnquiry(req.user, broadcast_id, `Enquiry for ${selections.length} product${selections.length === 1 ? '' : 's'}`);
     if (walletError) return res.status(402).json(walletError);
 
+    let mailRef;
     try {
+      mailRef = await claimMailRef();
       for (const sel of selections) {
         // Insert inquiry into DB
         await sql`
-          INSERT INTO inquiries (buyer_id, provider_id, product_id, destination_location, eta, etd, vessel_name, target_price, broadcast_id, cc, bcc)
-          VALUES (${buyer_id}, ${sel.provider_id}, ${sel.product_id}, ${destination_location.trim()}, ${eta.toString().trim()}, ${etd ? etd.toString().trim() : null}, ${vesselName}, NULL, ${broadcast_id}, ${cc || null}, ${bcc || null})
+          INSERT INTO inquiries (buyer_id, provider_id, product_id, destination_location, eta, etd, vessel_name, target_price, broadcast_id, cc, bcc, mail_ref)
+          VALUES (${buyer_id}, ${sel.provider_id}, ${sel.product_id}, ${destination_location.trim()}, ${eta.toString().trim()}, ${etd ? etd.toString().trim() : null}, ${vesselName}, NULL, ${broadcast_id}, ${cc || null}, ${bcc || null}, ${mailRef})
         `;
       }
     } catch (insertError) {
@@ -275,7 +278,7 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
         `;
         for (const seller of sellers) {
           const to = [seller.email, message.includeSecondary === false ? null : seller.secondary_email].filter(Boolean);
-          await sendBuyerMessageToSeller({ ...mail, to, buyerEmail, parties: `${buyerName(buyer_id)} to ${sellerName(seller.id)}` });
+          await sendBuyerMessageToSeller({ ...mail, to, buyerEmail, mailRef, parties: `${buyerName(buyer_id)} to ${sellerName(seller.id)}` });
         }
         emailSent = sellers.length > 0;
       } catch (mailErr) {
@@ -286,6 +289,7 @@ router.post('/inquiries', authenticateToken, async (req, res) => {
     res.status(201).json({ 
       message: 'Inquiries registered successfully.',
       emailSent,
+      mailRef,
       ...(charge && { charged: charge.amount, walletBalance: charge.balance }),
     });
   } catch (error) {
@@ -309,7 +313,7 @@ router.post('/inquiries/message', authenticateToken, async (req, res) => {
     const [seller] = item_type === 'inquiry'
       ? await sql`
           SELECT pr.email, pr.secondary_email, pr.frozen_at, b.email AS buyer_email,
-                 b.id AS buyer_id, pr.id AS provider_id
+                 b.id AS buyer_id, pr.id AS provider_id, i.mail_ref
           FROM inquiries i JOIN buyers b ON b.id = i.buyer_id JOIN providers pr ON pr.id = i.provider_id
           WHERE i.id = ${itemId} AND b.user_id = ${req.user.id}`
       : await sql`
@@ -327,9 +331,11 @@ router.post('/inquiries/message', authenticateToken, async (req, res) => {
       : { charge: null };
     if (walletError) return res.status(402).json(walletError);
 
+    let mailRef = seller.mail_ref;
     try {
+      if (item_type === 'search') mailRef = await claimMailRef();
       await sendBuyerMessageToSeller({
-        ...mail, to: [seller.email, seller.secondary_email].filter(Boolean), buyerEmail: seller.buyer_email,
+        ...mail, mailRef, to: [seller.email, seller.secondary_email].filter(Boolean), buyerEmail: seller.buyer_email,
         parties: `${buyerName(seller.buyer_id)} to ${sellerName(seller.provider_id)}`,
       });
     } catch (mailErr) {
@@ -340,12 +346,12 @@ router.post('/inquiries/message', authenticateToken, async (req, res) => {
     // The seller answers from Incoming Inquiries, so a first mail has to be listed there
     if (item_type === 'search') {
       await sql`
-        INSERT INTO inquiries (buyer_id, provider_id, product_id, destination_location, broadcast_id, cc, bcc)
+        INSERT INTO inquiries (buyer_id, provider_id, product_id, destination_location, broadcast_id, cc, bcc, mail_ref)
         VALUES (${seller.buyer_id}, ${seller.provider_id}, ${seller.product_id}, 'Not specified', ${crypto.randomUUID()},
-                ${mail.cc.join(', ') || null}, ${mail.bcc.join(', ') || null})
+                ${mail.cc.join(', ') || null}, ${mail.bcc.join(', ') || null}, ${mailRef})
       `.catch(err => console.error('Registering the mailed inquiry failed:', err.message));
     }
-    res.json({ message: 'Email sent.', ...(charge && { charged: charge.amount, walletBalance: charge.balance }) });
+    res.json({ message: 'Email sent.', mailRef, ...(charge && { charged: charge.amount, walletBalance: charge.balance }) });
   } catch (error) {
     console.error('Error sending seller message:', error);
     res.status(500).json({ error: 'Internal server error while sending the email.' });
@@ -380,7 +386,7 @@ async function reserveMailRef() {
   return String(seqRow.ref_number);
 }
 
-// Atomically claim a reserved reference number when actually sending (or mint a fresh one so it never repeats)
+// Atomically claim a reserved reference number when actually sending a bulk or single enquiry (or mint a fresh one so it never repeats)
 async function claimMailRef(candidateRef) {
   await ensureMailRefStorage();
   const parsed = Number(candidateRef);
@@ -1266,7 +1272,7 @@ router.get('/ships/:shipId/market-availability', authenticateToken, async (req, 
       const p = pattern.toLowerCase().trim();
       if (!s || !p) return false;
       if (s === p) return true;
-      if (s.includes(p) || p.includes(s)) return true;
+      if (s.includes(p) || p.includes(s) || joinedMatch(p, s)) return true;
       const sWords = s.split(/[\s-]+/).filter(Boolean);
       const pWords = p.split(/[\s-]+/).filter(Boolean);
       if (!sWords.length || !pWords.length) return false;

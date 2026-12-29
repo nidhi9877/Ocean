@@ -1,7 +1,7 @@
 import { Resend } from 'resend';
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
-import { button, detailsTable, emailLayout, escapeHtml, messageToHtml, sectionTitle, textToHtml, withLogo } from './emailLayout.js';
+import { BASE_URL, FRONTEND_URL, button, detailsTable, emailLayout, escapeHtml, messageToHtml, sectionTitle, textToHtml, withLogo } from './emailLayout.js';
 
 // Load server/.env regardless of the directory node was started from
 dotenv.config({ path: new URL('../.env', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') });
@@ -87,8 +87,6 @@ async function sendConversationMail({ from, to, cc, bcc, ...content }) {
 // System sender — must match the SMTP mailbox, or a verified domain in Resend (onboarding@resend.dev for testing)
 const SYSTEM_FROM = process.env.SYSTEM_EMAIL_FROM || 'MarineStockHub Marketplace <onboarding@resend.dev>';
 
-// Base URL for CTA links (e.g., accept inquiry buttons in emails)
-const BASE_URL = process.env.BASE_URL || 'https://marinestockhub.com';
 
 
 // ─── Professional HTML Email Template ────────────────────────────────────────────
@@ -642,7 +640,11 @@ export async function sendBulkInquiryEmail({
 // ─── Message as written by one party ────────────────────────────────────────────
 // Both parties are in Bcc, so answers are sent from the site. `parties` ("Buyer #1 to Seller #2")
 // tells the archive copy, which has neither address, who the mail is between.
-async function sendPartyMessage({ parties, from, to, cc, bcc, subject, text, title, footerNote }) {
+async function sendPartyMessage({ parties, mailRef, from, to, cc, bcc, title, footerNote, ...message }) {
+  const subject = ensureSubjectHasMailRef(message.subject, message.subject, mailRef);
+  const text = !mailRef || message.text.includes(`#${mailRef}`)
+    ? message.text
+    : `Enquiry Reference No.: #${mailRef}\n\n${message.text}`;
   const { data, error } = await sendConversationMail({
     from,
     to,
@@ -650,7 +652,7 @@ async function sendPartyMessage({ parties, from, to, cc, bcc, subject, text, tit
     bcc,
     subject,
     text,
-    html: emailLayout({ title: subject, preheader: text, band: { title, lines: [parties] }, content: messageToHtml(text), footerNote }),
+    html: emailLayout({ title: subject, preheader: text, band: { title, lines: [mailRef && `Ref #${mailRef}`, parties] }, content: messageToHtml(text), footerNote }),
   });
   if (error) throw new Error(`Email delivery failed: ${error.message}`);
   return data;
@@ -748,11 +750,7 @@ export async function sendProviderNotification(providerEmail, buyerName, product
 
 
 // ─── Password Reset Email ────────────────────────────────────────────────────────
-// Sends a one-time reset link. FRONTEND_URL lets dev point at the Vite server
-// (e.g. http://localhost:5173); in production the API serves the client, so
-// BASE_URL is used as the fallback.
-const FRONTEND_URL = process.env.FRONTEND_URL || BASE_URL;
-
+// Sends a one-time reset link.
 export async function sendPasswordResetEmail({ to, username, token, expiresInMinutes }) {
   const resetUrl = `${FRONTEND_URL}/reset-password?token=${encodeURIComponent(token)}`;
   const html = buildSimpleEmailHTML({

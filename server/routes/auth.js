@@ -63,7 +63,7 @@ router.post('/register/send-otp', async (req, res) => {
 
     // Fail early on duplicates so the applicant doesn't verify an email they can't use
     if (username) {
-      const existingUser = await sql`SELECT id FROM users WHERE username = ${username}`;
+      const existingUser = await sql`SELECT id FROM users WHERE TRIM(username) = ${username}`;
       if (existingUser.length > 0) {
         return res.status(409).json({ error: 'Username already exists. Please choose a different username.' });
       }
@@ -126,7 +126,8 @@ router.post('/register/send-otp', async (req, res) => {
 // Register a new user (step 2 — requires the emailed OTP)
 router.post('/register', async (req, res) => {
   try {
-    const { username, password, role, phone, imo_number, ship_name, ship_type, country, otp, acceptedTerms, termsVersion } = req.body;
+    const { password, role, phone, imo_number, ship_name, ship_type, country, otp, acceptedTerms, termsVersion } = req.body;
+    const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
     const email = normaliseEmail(req.body.email);
 
     if (!username || !password || !role) {
@@ -178,7 +179,7 @@ router.post('/register', async (req, res) => {
     let registerRetries = 3;
     while (registerRetries > 0) {
       try {
-        existingUser = await sql`SELECT id FROM users WHERE username = ${username}`;
+        existingUser = await sql`SELECT id FROM users WHERE TRIM(username) = ${username}`;
         break;
       } catch (dbError) {
         registerRetries--;
@@ -285,7 +286,8 @@ router.post('/register', async (req, res) => {
 // Login
 router.post('/login', async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { password } = req.body;
+    const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
 
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password are required' });
@@ -296,7 +298,8 @@ router.post('/login', async (req, res) => {
     let loginRetries = 3;
     while (loginRetries > 0) {
       try {
-        users = await sql`SELECT * FROM users WHERE username = ${username}`;
+        // Some older accounts were saved with a space after the name; an exact match wins
+        users = await sql`SELECT * FROM users WHERE TRIM(username) = ${username} ORDER BY (username = ${username}) DESC, id LIMIT 1`;
         break;
       } catch (dbError) {
         loginRetries--;
@@ -437,7 +440,7 @@ router.post('/forgot-password', async (req, res) => {
       FROM users u
       LEFT JOIN buyers b ON b.user_id = u.id
       LEFT JOIN providers p ON p.user_id = u.id
-      WHERE u.username = ${identifier}
+      WHERE TRIM(u.username) = ${identifier}
          OR LOWER(b.email) = LOWER(${identifier})
          OR LOWER(p.email) = LOWER(${identifier})
     `;

@@ -4,7 +4,17 @@ import { readFileSync } from 'fs';
 // White header with the logo, optional navy title band, content, common footer.
 // Table layout with inline CSS so Gmail, Outlook and Apple Mail show it the same way.
 
-const BASE_URL = process.env.BASE_URL || 'https://marinestockhub.com';
+// Address used for links in emails. A localhost address left in the live server's settings is
+// ignored, because it only opens on the developer's own computer. RENDER is set by the host.
+const isLive = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
+const isLocal = (url) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?=[:/]|$)/i.test(url);
+const siteUrl = (value, fallback) => {
+  const url = String(value || '').trim().replace(/\/+$/, '');
+  return !url || (isLive && isLocal(url)) ? fallback : url;
+};
+export const BASE_URL = siteUrl(process.env.BASE_URL, 'https://marinestockhub.com');
+// Lets development point at the Vite server (e.g. http://localhost:5173)
+export const FRONTEND_URL = siteUrl(process.env.FRONTEND_URL, BASE_URL);
 const FONT = "'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
 const LOGO_CID = 'marinestockhub-logo';
 
