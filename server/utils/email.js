@@ -62,24 +62,32 @@ const splitAddresses = (value) => (Array.isArray(value) ? value : String(value |
 const ENQUIRY_FROM = process.env.ENQUIRY_EMAIL_FROM || 'MarineStockHub <hunt@marinestockhub.com>';
 const ENQUIRY_ARCHIVE = process.env.ENQUIRY_ARCHIVE_EMAIL || 'response@marinestockhub.com';
 
-// from / to: addresses of the writing and the receiving party. Both go in Bcc, so neither
-// ever sees the other's address.
+// from / to: addresses of the writing and the receiving party. The receiver is in Bcc and the
+// sender gets a separate copy showing their own address in Cc next to the archive. The two mails
+// must stay separate: Cc is visible to every recipient, and neither party may see the other's address.
 async function sendConversationMail({ from, to, cc, bcc, ...content }) {
   const receivers = splitAddresses(to);
-  const parties = [...receivers, ...splitAddresses(from)];
   const seen = new Set();
   const unique = (list) => list.filter(a => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
   const visible = unique([ENQUIRY_ARCHIVE, ...splitAddresses(cc)]);
-  const hidden = unique([...parties, ...splitAddresses(bcc)]);
+  const hidden = unique([...receivers, ...splitAddresses(bcc)]);
+  const senders = unique(splitAddresses(from)); // empty when the sender already gets the mail above
 
-  const result = await sendMail({
-    ...content, from: ENQUIRY_FROM, to: ENQUIRY_FROM, cc: visible, bcc: hidden,
-  });
+  const mail = { ...content, from: ENQUIRY_FROM, to: ENQUIRY_FROM };
+  const result = await sendMail({ ...mail, cc: visible, bcc: hidden });
   if (result.error) return result;
   // The mail server accepts a mail when any recipient is valid, so check the receiving party itself
   const rejected = (result.data?.rejected || []).map(a => String(a).toLowerCase());
   if (receivers.every(a => rejected.includes(a.toLowerCase()))) {
     return { data: null, error: { message: 'The recipient address was rejected' } };
+  }
+  if (senders.length) {
+    // The envelope delivers this copy to the sender only; the archive already has the mail.
+    // The receiver has been mailed by now, so a failed copy must not be reported as a failed send.
+    const copy = await sendMail({
+      ...mail, cc: [...visible, ...senders], envelope: { from: ENQUIRY_FROM, to: senders },
+    });
+    if (copy.error) console.error('Sender copy failed:', copy.error.message);
   }
   return result;
 }
@@ -638,7 +646,7 @@ export async function sendBulkInquiryEmail({
 
 
 // ─── Message as written by one party ────────────────────────────────────────────
-// Both parties are in Bcc, so answers are sent from the site. `parties` ("Buyer #1 to Seller #2")
+// Neither party sees the other's address, so answers are sent from the site. `parties` ("Buyer #1 to Seller #2")
 // tells the archive copy, which has neither address, who the mail is between.
 async function sendPartyMessage({ parties, mailRef, from, to, cc, bcc, title, footerNote, ...message }) {
   const subject = ensureSubjectHasMailRef(message.subject, message.subject, mailRef);
