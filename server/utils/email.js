@@ -30,11 +30,16 @@ const smtpTransport = process.env.SMTP_HOST
 
 // Returns { data, error } like resend.emails.send so callers don't care which transport is used.
 // SMTP is tried first; if it fails and RESEND_API_KEY is set, Resend is used as a fallback.
+// Resend has no envelope: a mail with one goes to its envelope recipients only, without Cc / Bcc.
+const forResend = ({ envelope, ...options }) => (
+  envelope ? { ...options, to: envelope.to, cc: undefined, bcc: undefined } : options
+);
+
 async function sendMail(options) {
   const mailOptions = withLogo(options);
   if (!smtpTransport) {
     if (!resend) return { data: null, error: { message: 'No email transport configured (set SMTP_* or RESEND_API_KEY)' } };
-    return resend.emails.send(mailOptions);
+    return resend.emails.send(forResend(mailOptions));
   }
   try {
     const info = await smtpTransport.sendMail(mailOptions);
@@ -44,7 +49,7 @@ async function sendMail(options) {
     console.error(`SMTP send to ${mailOptions.to} via ${process.env.SMTP_HOST}:${process.env.SMTP_PORT || 465} failed: ${detail}`);
     if (resend) {
       console.log('Retrying through Resend...');
-      const fallback = await resend.emails.send(mailOptions);
+      const fallback = await resend.emails.send(forResend(mailOptions));
       if (!fallback.error) return fallback;
       console.error('Resend fallback failed:', fallback.error.message);
     }
@@ -62,32 +67,42 @@ const splitAddresses = (value) => (Array.isArray(value) ? value : String(value |
 const ENQUIRY_FROM = process.env.ENQUIRY_EMAIL_FROM || 'MarineStockHub <hunt@marinestockhub.com>';
 const ENQUIRY_ARCHIVE = process.env.ENQUIRY_ARCHIVE_EMAIL || 'response@marinestockhub.com';
 
-// from / to: addresses of the writing and the receiving party. The receiver is in Bcc and the
-// sender gets a separate copy showing their own address in Cc next to the archive. The two mails
-// must stay separate: Cc is visible to every recipient, and neither party may see the other's address.
-async function sendConversationMail({ from, to, cc, bcc, ...content }) {
+// from / to: addresses of the writing and the receiving party. Cc is visible to every recipient of
+// a mail and neither party may see the other's address, so each party gets a separate mail. Senders
+// see their own address in Cc next to the archive; with showReceiver (buyers) the receiver does too.
+async function sendConversationMail({ from, to, cc, bcc, showReceiver = false, ...content }) {
   const receivers = splitAddresses(to);
   const seen = new Set();
   const unique = (list) => list.filter(a => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
   const visible = unique([ENQUIRY_ARCHIVE, ...splitAddresses(cc)]);
-  const hidden = unique([...receivers, ...splitAddresses(bcc)]);
-  const senders = unique(splitAddresses(from)); // empty when the sender already gets the mail above
+  const hiddenReceivers = unique(receivers);
+  const hidden = unique(splitAddresses(bcc));
+  const senders = unique(splitAddresses(from)); // empty when the sender already gets another copy
 
   const mail = { ...content, from: ENQUIRY_FROM, to: ENQUIRY_FROM };
-  const result = await sendMail({ ...mail, cc: visible, bcc: hidden });
+  // An envelope limits who a mail is delivered to, whatever its Cc shows
+  const only = (list) => ({ from: ENQUIRY_FROM, to: list });
+  const [first, second] = showReceiver
+    ? [
+      { cc: [...visible, ...hiddenReceivers], envelope: only(receivers) },
+      { cc: [...visible, ...senders], bcc: hidden }, // archive, sender and the sender's Cc / Bcc
+    ]
+    : [
+      { cc: visible, bcc: [...hiddenReceivers, ...hidden] },
+      senders.length ? { cc: [...visible, ...senders], envelope: only(senders) } : null,
+    ];
+
+  const result = await sendMail({ ...mail, ...first });
   if (result.error) return result;
   // The mail server accepts a mail when any recipient is valid, so check the receiving party itself
   const rejected = (result.data?.rejected || []).map(a => String(a).toLowerCase());
   if (receivers.every(a => rejected.includes(a.toLowerCase()))) {
     return { data: null, error: { message: 'The recipient address was rejected' } };
   }
-  if (senders.length) {
-    // The envelope delivers this copy to the sender only; the archive already has the mail.
-    // The receiver has been mailed by now, so a failed copy must not be reported as a failed send.
-    const copy = await sendMail({
-      ...mail, cc: [...visible, ...senders], envelope: { from: ENQUIRY_FROM, to: senders },
-    });
-    if (copy.error) console.error('Sender copy failed:', copy.error.message);
+  if (second) {
+    // The receiver has been mailed by now, so a failure here must not be reported as a failed send
+    const copy = await sendMail({ ...mail, ...second });
+    if (copy.error) console.error(`${showReceiver ? 'Archive and sender' : 'Sender'} copy failed:`, copy.error.message);
   }
   return result;
 }
@@ -648,7 +663,7 @@ export async function sendBulkInquiryEmail({
 // ─── Message as written by one party ────────────────────────────────────────────
 // Neither party sees the other's address, so answers are sent from the site. `parties` ("Buyer #1 to Seller #2")
 // tells the archive copy, which has neither address, who the mail is between.
-async function sendPartyMessage({ parties, mailRef, from, to, cc, bcc, title, footerNote, ...message }) {
+async function sendPartyMessage({ parties, mailRef, from, to, cc, bcc, showReceiver, title, footerNote, ...message }) {
   const subject = ensureSubjectHasMailRef(message.subject, message.subject, mailRef);
   const text = !mailRef || message.text.includes(`#${mailRef}`)
     ? message.text
@@ -658,6 +673,7 @@ async function sendPartyMessage({ parties, mailRef, from, to, cc, bcc, title, fo
     to,
     cc,
     bcc,
+    showReceiver,
     subject,
     text,
     html: emailLayout({ title: subject, preheader: text, band: { title, lines: [mailRef && `Ref #${mailRef}`, parties] }, content: messageToHtml(text), footerNote }),
@@ -680,6 +696,7 @@ export const sendBuyerMessageToSeller = ({ buyerEmail, ...mail }) => sendPartyMe
 export const sendSellerMessageToBuyer = ({ sellerEmail, ...mail }) => sendPartyMessage({
   ...mail,
   from: sellerEmail,
+  showReceiver: true,
   title: 'Message from a seller',
   footerNote: BUYER_ANSWER_NOTE,
 });
@@ -712,7 +729,7 @@ export async function sendQuotationEmail({ to, sellerEmail, cc, bcc, subject, in
     closing,
   ].filter(Boolean).join('\n\n');
 
-  const { data, error } = await sendConversationMail({ from: sellerEmail, to, cc, bcc, subject, html, text });
+  const { data, error } = await sendConversationMail({ from: sellerEmail, to, cc, bcc, showReceiver: true, subject, html, text });
   if (error) throw new Error(`Email delivery failed: ${error.message}`);
   return data;
 }
