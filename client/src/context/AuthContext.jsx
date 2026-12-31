@@ -29,6 +29,14 @@ function isTokenExpired(jwtToken) {
   return Date.now() >= payload.exp * 1000;
 }
 
+// While an admin works in a buyer's or seller's account, the admin's own login waits under these keys
+const ADMIN_TOKEN = 'marine_admin_token';
+const ADMIN_USER = 'marine_admin_user';
+
+function clearSavedLogin() {
+  ['marine_token', 'marine_user', ADMIN_TOKEN, ADMIN_USER].forEach(key => localStorage.removeItem(key));
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
@@ -41,8 +49,7 @@ export function AuthProvider({ children }) {
 
     if (savedToken && savedUser) {
       if (isTokenExpired(savedToken)) {
-        localStorage.removeItem('marine_token');
-        localStorage.removeItem('marine_user');
+        clearSavedLogin();
         setToken(null);
         setUser(null);
       } else {
@@ -71,8 +78,7 @@ export function AuthProvider({ children }) {
           (status === 403 && (errorMsg === 'Invalid or expired token' || errorMsg?.includes('Session expired')))
         ) {
           if (localStorage.getItem('marine_token')) {
-            localStorage.removeItem('marine_token');
-            localStorage.removeItem('marine_user');
+            clearSavedLogin();
             setUser(null);
             setToken(null);
             toast.error('Your session has expired. Please log in again.');
@@ -121,8 +127,7 @@ export function AuthProvider({ children }) {
         });
       } catch (err) {
         if (err.response?.status === 401) {
-          localStorage.removeItem('marine_token');
-          localStorage.removeItem('marine_user');
+          clearSavedLogin();
           setUser(null);
           setToken(null);
           toast.error('Session expired or logged out.');
@@ -141,6 +146,33 @@ export function AuthProvider({ children }) {
     localStorage.setItem('marine_user', JSON.stringify(userData));
   };
 
+  // Admin only: switch this browser into a buyer's or seller's account
+  const loginAs = async (userId) => {
+    const { data } = await axios.post(`/api/admin/users/${userId}/login-as`, {}, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    localStorage.setItem(ADMIN_TOKEN, token);
+    localStorage.setItem(ADMIN_USER, JSON.stringify(user));
+    login(data.user, data.token);
+    return data.user;
+  };
+
+  // Leave the opened account and restore the admin's own login
+  const returnToAdmin = async () => {
+    const adminToken = localStorage.getItem(ADMIN_TOKEN);
+    const adminUser = localStorage.getItem(ADMIN_USER);
+    if (!adminToken || !adminUser) return logout();
+    try {
+      await axios.post('/api/auth/logout', {}, { headers: { Authorization: `Bearer ${token}` } });
+    } catch (err) {
+      console.error('Logout error:', err);
+    }
+    localStorage.removeItem(ADMIN_TOKEN);
+    localStorage.removeItem(ADMIN_USER);
+    toast.dismiss();
+    login(JSON.parse(adminUser), adminToken);
+  };
+
   const logout = async () => {
     if (token) {
       try {
@@ -153,13 +185,12 @@ export function AuthProvider({ children }) {
     }
     setUser(null);
     setToken(null);
-    localStorage.removeItem('marine_token');
-    localStorage.removeItem('marine_user');
+    clearSavedLogin();
     toast.dismiss(); // Clear all notifications on logout
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, token, loading, login, logout, loginAs, returnToAdmin }}>
       {children}
     </AuthContext.Provider>
   );

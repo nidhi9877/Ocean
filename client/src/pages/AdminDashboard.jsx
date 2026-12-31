@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 import Navbar from '../components/Navbar';
@@ -57,6 +58,31 @@ async function deleteAccount({ userId, username, authH }) {
 }
 
 const canDelete = (role) => role !== 'admin' && role !== 'management';
+
+// Opens an approved buyer's or seller's account so the admin can work in it for them
+function LoginAsButton({ userId, username, role, status, ...props }) {
+  const { loginAs } = useAuth();
+  const navigate = useNavigate();
+  const [opening, setOpening] = useState(false);
+  if (!['buyer', 'seller', 'provider'].includes(role) || status !== 'approved') return null;
+
+  const open = async (e) => {
+    e.stopPropagation();
+    setOpening(true);
+    try {
+      const account = await loginAs(userId);
+      navigate(account.role === 'seller' ? '/seller/dashboard' : '/dashboard');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to open account.');
+      setOpening(false);
+    }
+  };
+  return (
+    <button className="mg-btn mg-btn-primary" disabled={opening} onClick={open} title={`Open @${username}'s account`} {...props}>
+      {opening ? 'Opening…' : 'Login as'}
+    </button>
+  );
+}
 
 export default function AdminDashboard() {
   const { token, user } = useAuth();
@@ -203,10 +229,13 @@ export default function AdminDashboard() {
     { key: 'last_seen', label: 'Last seen', render: u => lastSeen(u.last_seen), sortValue: u => u.last_seen ? new Date(u.last_seen).getTime() : 0, csv: u => fmtDateTime(u.last_seen) },
     { key: 'created_at', label: 'Created', render: u => fmtDate(u.created_at), sortValue: u => new Date(u.created_at).getTime(), csv: u => fmtDate(u.created_at) },
     { key: 'actions', label: '', sortable: false, csv: false, render: u => canDelete(u.role) ? (
-      <button className="mg-btn mg-btn-danger" style={{ padding: '0.25rem 0.6rem', fontSize: '0.8rem' }}
-        onClick={async (e) => { e.stopPropagation(); if (await deleteAccount({ userId: u.id, username: u.username, authH })) accountDeleted(u.id); }}>
-        Delete
-      </button>
+      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', whiteSpace: 'nowrap' }}>
+        <LoginAsButton userId={u.id} username={u.username} role={u.role} status={u.status} style={{ padding: '0.25rem 0.6rem', fontSize: '0.8rem' }} />
+        <button className="mg-btn mg-btn-danger" style={{ padding: '0.25rem 0.6rem', fontSize: '0.8rem' }}
+          onClick={async (e) => { e.stopPropagation(); if (await deleteAccount({ userId: u.id, username: u.username, authH })) accountDeleted(u.id); }}>
+          Delete
+        </button>
+      </div>
     ) : null },
   ];
 
@@ -744,6 +773,7 @@ function AdminDetailDrawer({ kind, id, authH, onClose, onChanged, onDeleted }) {
         {p && (
           <div className="mg-drawer-actions">
             <button className="mg-btn mg-btn-danger" style={{ marginRight: 'auto' }} disabled={busy} onClick={removeAccount}>Delete account &amp; data</button>
+            <LoginAsButton userId={p.user_id} username={p.username} role={p.role} status={p.status} />
             {p.status === 'pending' && (
               <>
                 <button className="mg-btn mg-btn-danger" disabled={busy} onClick={() => decide('reject', `Reject ${name}? They will be notified by email.`)}>Reject</button>

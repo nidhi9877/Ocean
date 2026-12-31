@@ -18,6 +18,7 @@ import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import TermsPage from './pages/TermsPage';
 import SellerFreezeGate from './components/SellerFreezeGate';
+import ActingAsBar from './components/ActingAsBar';
 
 import { Toaster } from 'react-hot-toast';
 import './index.css';
@@ -248,6 +249,7 @@ export default function App() {
           }}
         />
         <AppRoutes />
+        <ActingAsBar />
       </AuthProvider>
     </Router>
   );

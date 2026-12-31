@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
 import { sql } from '../db.js';
 import { authenticateToken, authenticateAdmin } from '../middleware/auth.js';
 import { overviewHandler } from './management.js';
@@ -23,8 +25,8 @@ router.get('/users', async (req, res) => {
              COALESCE(b.status, p.status, 'approved') AS status,
              COALESCE(b.email_verified_at, p.email_verified_at) AS email_verified_at,
              p.company_name,
-             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id) AS last_seen,
-             (SELECT COUNT(*)::int FROM user_sessions s WHERE s.user_id = u.id
+             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id AND s.parent_session IS NULL) AS last_seen,
+             (SELECT COUNT(*)::int FROM user_sessions s WHERE s.user_id = u.id AND s.parent_session IS NULL
                 AND s.last_active > NOW() - INTERVAL '2 minutes 30 seconds') AS active_sessions
       FROM users u
       LEFT JOIN LATERAL (
@@ -39,6 +41,55 @@ router.get('/users', async (req, res) => {
   } catch (error) {
     console.error('Error fetching users:', error);
     res.status(500).json({ error: 'Failed to fetch users' });
+  }
+});
+
+// Open a buyer's or seller's account as that user, e.g. to maintain a vendor's stock for them.
+// This is not a sign-in by the owner: login count, last login and their own session stay untouched.
+const LOGIN_AS_ROLES = new Set(['buyer', 'seller', 'provider']);
+router.post('/users/:id/login-as', async (req, res) => {
+  try {
+    const userId = Number(req.params.id);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: 'Invalid user id' });
+
+    const [user] = await sql`
+      SELECT u.id, u.username, u.role, COALESCE(b.status, p.status, 'approved') AS status
+      FROM users u
+      LEFT JOIN buyers b ON b.user_id = u.id
+      LEFT JOIN providers p ON p.user_id = u.id
+      WHERE u.id = ${userId}
+    `;
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+    if (!LOGIN_AS_ROLES.has(user.role)) {
+      return res.status(403).json({ error: 'Only buyer and seller accounts can be opened' });
+    }
+    if (user.status !== 'approved') {
+      return res.status(409).json({ error: 'Approve this account before opening it' });
+    }
+
+    const role = user.role === 'provider' ? 'seller' : user.role;
+    const actingAdmin = { id: req.user.id, username: req.user.username };
+
+    // No access without an audit record
+    await sql`
+      INSERT INTO admin_access_log (admin_id, admin_username, user_id, username, role)
+      VALUES (${actingAdmin.id}, ${actingAdmin.username}, ${user.id}, ${user.username}, ${role})
+    `;
+    const sessionToken = crypto.randomUUID();
+    await sql`
+      INSERT INTO user_sessions (user_id, session_token, last_active, parent_session)
+      VALUES (${user.id}, ${sessionToken}, NOW(), ${req.user.sessionId})
+    `;
+
+    const token = jwt.sign(
+      { id: user.id, username: user.username, role, sessionId: sessionToken, actingAdmin },
+      process.env.JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+    res.json({ token, user: { id: user.id, username: user.username, role, actingAdmin } });
+  } catch (error) {
+    console.error('Error opening account as admin:', error);
+    res.status(500).json({ error: 'Failed to open account' });
   }
 });
 
@@ -109,7 +160,7 @@ router.get('/resellers', async (req, res) => {
              COALESCE(t.spent, 0)::float AS total_spent,
              COALESCE(t.enquiries, 0)::int AS enquiries_paid,
              t.last_tx,
-             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id) AS last_seen
+             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id AND s.parent_session IS NULL) AS last_seen
       FROM users u
       LEFT JOIN buyers b ON b.user_id = u.id
       LEFT JOIN wallets w ON w.user_id = u.id
@@ -204,7 +255,7 @@ const getSellers = async (req, res) => {
              COALESCE(inq.total, 0) AS inquiry_count,
              COALESCE(inq.accepted, 0) AS accepted_count,
              COALESCE(inq.pending, 0) AS pending_count,
-             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id) AS last_seen
+             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id AND s.parent_session IS NULL) AS last_seen
       FROM providers p
       JOIN users u ON p.user_id = u.id
       LEFT JOIN LATERAL (
@@ -240,8 +291,8 @@ router.get('/sellers/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const [profile] = await sql`
-      SELECT p.*, u.username, terms.terms_version, terms.accepted_at AS terms_accepted_at, terms.ip_address AS terms_ip,
-             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id) AS last_seen
+      SELECT p.*, u.username, u.role, terms.terms_version, terms.accepted_at AS terms_accepted_at, terms.ip_address AS terms_ip,
+             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id AND s.parent_session IS NULL) AS last_seen
       FROM providers p JOIN users u ON u.id = p.user_id
       LEFT JOIN LATERAL (
         SELECT ta.terms_version, ta.accepted_at, ta.ip_address FROM terms_acceptances ta
@@ -287,7 +338,7 @@ router.get('/buyers', async (req, res) => {
              COALESCE(inq.total, 0) AS inquiry_count,
              COALESCE(inq.accepted, 0) AS accepted_count,
              (SELECT COUNT(*)::int FROM buyer_searches s WHERE s.buyer_id = b.id) AS search_count,
-             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id) AS last_seen
+             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id AND s.parent_session IS NULL) AS last_seen
       FROM buyers b
       JOIN users u ON b.user_id = u.id
       LEFT JOIN LATERAL (
@@ -317,8 +368,8 @@ router.get('/buyers/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const [profile] = await sql`
-      SELECT b.*, u.username, terms.terms_version, terms.accepted_at AS terms_accepted_at, terms.ip_address AS terms_ip,
-             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id) AS last_seen
+      SELECT b.*, u.username, u.role, terms.terms_version, terms.accepted_at AS terms_accepted_at, terms.ip_address AS terms_ip,
+             (SELECT MAX(s.last_active) FROM user_sessions s WHERE s.user_id = u.id AND s.parent_session IS NULL) AS last_seen
       FROM buyers b JOIN users u ON u.id = b.user_id
       LEFT JOIN LATERAL (
         SELECT ta.terms_version, ta.accepted_at, ta.ip_address FROM terms_acceptances ta

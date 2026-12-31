@@ -184,7 +184,7 @@ export const overviewHandler = async (req, res) => {
                  COALESCE(SUM(price * quantity), 0)::float AS inventory_value
           FROM products`,
       sql`SELECT COUNT(DISTINCT user_id)::int AS online FROM user_sessions
-          WHERE last_active > NOW() - INTERVAL '2 minutes 30 seconds'`,
+          WHERE last_active > NOW() - INTERVAL '2 minutes 30 seconds' AND parent_session IS NULL`,
       sql`SELECT
             COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '30 days')::int AS current,
             COUNT(*) FILTER (WHERE created_at <= NOW() - INTERVAL '30 days' AND created_at > NOW() - INTERVAL '60 days')::int AS previous

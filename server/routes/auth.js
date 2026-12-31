@@ -358,7 +358,8 @@ router.post('/login', async (req, res) => {
     const isPrivilegedRole = user.role === 'management' || user.role === 'admin';
     const sessionLimit = isPrivilegedRole ? 5 : 1;
 
-    const activeSessions = await sql`SELECT id, last_active FROM user_sessions WHERE user_id = ${user.id}`;
+    // An admin working in this account must not lock its owner out
+    const activeSessions = await sql`SELECT id, last_active FROM user_sessions WHERE user_id = ${user.id} AND parent_session IS NULL`;
     if (activeSessions.length >= sessionLimit) {
       return res.status(403).json({
         error: isPrivilegedRole
@@ -529,7 +530,12 @@ router.post('/reset-password', async (req, res) => {
 router.post('/heartbeat', authenticateToken, async (req, res) => {
   try {
     if (req.user && req.user.sessionId) {
-      await sql`UPDATE user_sessions SET last_active = NOW() WHERE session_token = ${req.user.sessionId}`;
+      // While an admin works in another account, their own session has to stay alive too
+      await sql`
+        UPDATE user_sessions SET last_active = NOW()
+        WHERE session_token = ${req.user.sessionId}
+           OR session_token = (SELECT parent_session FROM user_sessions WHERE session_token = ${req.user.sessionId})
+      `;
     }
     res.json({ ok: true });
   } catch (error) {

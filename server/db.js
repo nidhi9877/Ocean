@@ -231,6 +231,19 @@ export async function initDatabase() {
     `;
     await sql`CREATE INDEX IF NOT EXISTS idx_terms_acceptances_user ON terms_acceptances (user_id, accepted_at DESC)`;
 
+    // Audit trail: every time an admin opened a buyer's or seller's account
+    await sql`
+      CREATE TABLE IF NOT EXISTS admin_access_log (
+        id SERIAL PRIMARY KEY,
+        admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        admin_username VARCHAR(100) NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        username VARCHAR(100) NOT NULL,
+        role VARCHAR(20) NOT NULL,
+        accessed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+
     // ── Reseller wallet (prepaid credit, charged per enquiry) ──
     // activated_at is set once the balance first reaches the minimum initial recharge;
     // until then the reseller cannot send enquiries.
@@ -319,6 +332,9 @@ export async function initDatabase() {
         sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ`,
         sql`ALTER TABLE buyer_specifications ADD COLUMN IF NOT EXISTS ship_id INTEGER REFERENCES buyer_ships(id) ON DELETE CASCADE`,
         sql`ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS last_active TIMESTAMPTZ DEFAULT NOW()`,
+        // Set only on sessions an admin opened in someone else's account: the admin's own session.
+        // They end together with it.
+        sql`ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS parent_session VARCHAR(255) REFERENCES user_sessions(session_token) ON DELETE CASCADE`,
         // Seller inactivity discipline (warn after 7 days without login, freeze 2 days later)
         sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`,
         sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0`,
