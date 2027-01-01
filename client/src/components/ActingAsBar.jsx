@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
-// Shown on every page while an admin is working inside a buyer's or seller's account
+// Shown on every page while an admin is working inside a buyer's, seller's or reseller's account
 export default function ActingAsBar() {
   const { user, returnToAdmin } = useAuth();
   const navigate = useNavigate();
@@ -22,6 +22,7 @@ export default function ActingAsBar() {
       <span>
         Admin <strong>@{user.actingAdmin.username}</strong> working as {user.role} <strong>@{user.username}</strong>.
         Changes and emails go out in their name.
+        {user.role === 'reseller' && ' Enquiries are paid from their wallet.'}
       </span>
       <button onClick={goBack} style={{
         flexShrink: 0, padding: '6px 12px', border: 0, borderRadius: 8,

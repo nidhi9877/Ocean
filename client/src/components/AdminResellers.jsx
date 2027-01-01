@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
+import LoginAsButton from './LoginAsButton';
 import { DataTable, StatusPill, fmtDate, fmtDateTime, timeAgo } from './MgmtUI';
 
 const API = '/api';
@@ -55,6 +56,7 @@ export default function AdminResellers({ authH }) {
     { key: 'status', label: 'Access', render: r => <StatusPill status={r.status || 'approved'} /> },
     { key: 'last_seen', label: 'Last seen', render: r => r.last_seen ? timeAgo(r.last_seen) : 'Never', sortValue: r => r.last_seen ? new Date(r.last_seen).getTime() : 0, csv: r => fmtDateTime(r.last_seen) },
     { key: 'created_at', label: 'Joined', render: r => fmtDate(r.created_at), sortValue: r => new Date(r.created_at).getTime(), csv: r => fmtDate(r.created_at) },
+    { key: 'actions', label: '', sortable: false, csv: false, render: r => <LoginAsButton userId={r.user_id} username={r.username} role="reseller" status={r.status || 'approved'} style={{ padding: '0.25rem 0.6rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }} /> },
   ];
 
   if (!rows) return <div className="mg-loading" style={{ minHeight: 240 }}><div className="spinner"></div></div>;

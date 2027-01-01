@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 import Navbar from '../components/Navbar';
@@ -11,6 +10,7 @@ import ApprovalQueue from '../components/ApprovalQueue';
 import InactiveSellers from '../components/InactiveSellers';
 import StockRequests from '../components/StockRequests';
 import AdminResellers from '../components/AdminResellers';
+import LoginAsButton from '../components/LoginAsButton';
 import './ManagementDashboard.css';
 
 const API = '/api';
@@ -58,31 +58,6 @@ async function deleteAccount({ userId, username, authH }) {
 }
 
 const canDelete = (role) => role !== 'admin' && role !== 'management';
-
-// Opens an approved buyer's or seller's account so the admin can work in it for them
-function LoginAsButton({ userId, username, role, status, ...props }) {
-  const { loginAs } = useAuth();
-  const navigate = useNavigate();
-  const [opening, setOpening] = useState(false);
-  if (!['buyer', 'seller', 'provider'].includes(role) || status !== 'approved') return null;
-
-  const open = async (e) => {
-    e.stopPropagation();
-    setOpening(true);
-    try {
-      const account = await loginAs(userId);
-      navigate(account.role === 'seller' ? '/seller/dashboard' : '/dashboard');
-    } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to open account.');
-      setOpening(false);
-    }
-  };
-  return (
-    <button className="mg-btn mg-btn-primary" disabled={opening} onClick={open} title={`Open @${username}'s account`} {...props}>
-      {opening ? 'Opening…' : 'Login as'}
-    </button>
-  );
-}
 
 export default function AdminDashboard() {
   const { token, user } = useAuth();

@@ -183,7 +183,7 @@ async function chargeEnquiry(user, id, note) {
   if (user.role !== 'reseller') return { charge: null };
   const settings = await getWalletSettings();
   const amount = settings.enquiry_price;
-  const result = await debitWallet({ userId: user.id, amount, source: 'enquiry', reference: `enquiry:${id}`, note });
+  const result = await debitWallet({ userId: user.id, amount, source: 'enquiry', reference: `enquiry:${id}`, note, createdBy: user.actingAdmin?.id ?? null });
   if (!result.ok) return { error: walletErrorBody(result.reason, result.wallet, settings) };
   return { charge: { id, amount, balance: result.tx.balance_after } };
 }

@@ -44,9 +44,9 @@ router.get('/users', async (req, res) => {
   }
 });
 
-// Open a buyer's or seller's account as that user, e.g. to maintain a vendor's stock for them.
+// Open a buyer's, seller's or reseller's account as that user, e.g. to maintain a vendor's stock for them.
 // This is not a sign-in by the owner: login count, last login and their own session stay untouched.
-const LOGIN_AS_ROLES = new Set(['buyer', 'seller', 'provider']);
+const LOGIN_AS_ROLES = new Set(['buyer', 'reseller', 'seller', 'provider']);
 router.post('/users/:id/login-as', async (req, res) => {
   try {
     const userId = Number(req.params.id);
@@ -61,7 +61,7 @@ router.post('/users/:id/login-as', async (req, res) => {
     `;
     if (!user) return res.status(404).json({ error: 'Account not found' });
     if (!LOGIN_AS_ROLES.has(user.role)) {
-      return res.status(403).json({ error: 'Only buyer and seller accounts can be opened' });
+      return res.status(403).json({ error: 'Only buyer, seller and reseller accounts can be opened' });
     }
     if (user.status !== 'approved') {
       return res.status(409).json({ error: 'Approve this account before opening it' });
